@@ -1,45 +1,40 @@
 import { MetadataRoute } from 'next';
+import { SITE_URL } from '../lib/routeSeo';
+
+const SEGMENTS = ['', '/unified', '/comfort', '/professional', '/master-tags'] as const;
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = 'https://wincc-log-architect.vercel.app';
-  const releaseDate = new Date('2026-09-24T00:00:00Z');
+  const lastModified = new Date('2026-12-02T00:00:00Z');
+  const entries: MetadataRoute.Sitemap = [];
 
-  return [
-    {
-      url: baseUrl,
-      lastModified: releaseDate,
+  for (const segment of SEGMENTS) {
+    const priority = segment === '' ? 1.0 : 0.95;
+    const ruUrl = `${SITE_URL}/ru${segment}`;
+    const enUrl = `${SITE_URL}/en${segment}`;
+    const alternates = {
+      languages: {
+        ru: ruUrl,
+        en: enUrl,
+        'x-default': enUrl,
+      },
+    };
+
+    entries.push({
+      url: ruUrl,
+      lastModified,
       changeFrequency: 'weekly',
-      priority: 1.0,
-    },
-    {
-      url: `${baseUrl}/unified`,
-      lastModified: releaseDate,
+      priority,
+      alternates,
+    });
+
+    entries.push({
+      url: enUrl,
+      lastModified,
       changeFrequency: 'weekly',
-      priority: 0.95,
-    },
-    {
-      url: `${baseUrl}/comfort`,
-      lastModified: releaseDate,
-      changeFrequency: 'weekly',
-      priority: 0.95,
-    },
-    {
-      url: `${baseUrl}/professional`,
-      lastModified: releaseDate,
-      changeFrequency: 'weekly',
-      priority: 0.95,
-    },
-    {
-      url: `${baseUrl}/master-tags`,
-      lastModified: releaseDate,
-      changeFrequency: 'weekly',
-      priority: 0.95,
-    },
-    {
-      url: `${baseUrl}/?lang=en`,
-      lastModified: releaseDate,
-      changeFrequency: 'weekly',
-      priority: 0.8,
-    },
-  ];
+      priority,
+      alternates,
+    });
+  }
+
+  return entries;
 }

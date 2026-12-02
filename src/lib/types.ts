@@ -2,7 +2,14 @@ export type Language = 'ru' | 'en';
 export type Theme = 'dark' | 'light';
 export type ActiveTab = 'unified' | 'comfort' | 'professional' | 'master_tags';
 
-// TIA PORTAL V14–V21+ & WINCC V7/V8 LOGGING TYPES
+export function createId(prefix: string = 'id'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 12)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+// TIA PORTAL V14-V21+ & WINCC V7/V8 LOGGING TYPES
 export type LoggingMode = 'cyclic' | 'onchange' | 'ondemand';
 
 export type TriggerMode = 'none' | 'rising_edge' | 'falling_edge' | 'change';
@@ -36,55 +43,81 @@ export type CompressionMode =
   | 'time_average_stepped'
   | 'end';
 
+export type TagDataType = 'Real' | 'LReal' | 'DInt' | 'Int' | 'Bool' | 'String';
+
 export interface MasterLoggingTag {
   id: string;
   name: string;
   processTag: string;
   description: string;
-  dataType: 'Real' | 'LReal' | 'DInt' | 'Int' | 'Bool' | 'String';
+  dataType: TagDataType;
   loggingMode: LoggingMode;
-  // Trigger
   triggerMode?: TriggerMode;
   triggerTag?: string;
   triggerBit?: number;
-  // Cycle
   cycleSec: number;
   cycleFactor?: number;
-  // Limits
   limitScope?: LimitScope;
   highLimit?: number;
   lowLimit?: number;
   useTagLimits?: boolean;
-  // Smoothing
   smoothingMode?: SmoothingMode;
   smoothingDelta?: number;
-  maxTimeSec?: number; // Heartbeat
-  minTimeSec?: number; // Anti-chatter
-  // Compression
+  maxTimeSec?: number;
+  minTimeSec?: number;
   compressionMode?: CompressionMode;
   compressionDelaySec?: number;
   sourceLog?: string;
-  // Quantities & Destination
   count: number;
   targetLogName?: string;
 }
 
 // WINCC UNIFIED
 export type UnifiedDeviceType = 'ucp' | 'pc_rt';
+export type UnifiedDeviceModel =
+  | 'ubp_mtp400'
+  | 'ubp_mtp700'
+  | 'ubp_mtp1000'
+  | 'ubp_mtp1200'
+  | 'ucp_mtp700'
+  | 'ucp_mtp1000'
+  | 'ucp_mtp1200'
+  | 'ucp_mtp1500'
+  | 'ucp_mtp1900'
+  | 'ucp_mtp2200'
+  | 'pc_rt';
+
+export type UnifiedStorageBackend = 'sqlite' | 'mssql';
+
+export type StorageMediumKey =
+  | 'sd_2g'
+  | 'sd_32g_indoor'
+  | 'sd_32g_outdoor'
+  | 'sd_custom_x51'
+  | 'usb_16g'
+  | 'usb_custom'
+  | 'ssd_custom'
+  // Legacy keys preserved for seamless migration & backward compatibility
+  | 'sd_512m'
+  | 'sd_4g'
+  | 'sd_12g'
+  | 'sd_32g'
+  | 'sd_custom'
+  | 'sd_custom_x52'
+  | 'usb_128g';
 
 export interface UnifiedTag {
   id: string;
   name?: string;
   processTag?: string;
   description: string;
-  mode: 'cyclic' | 'onchange' | 'ondemand';
+  mode: LoggingMode;
   cycleSec: number;
   cycleFactor?: number;
   entriesPerSec: number;
   count: number;
-  dataType: 'Real' | 'LReal' | 'DInt' | 'Int' | 'Bool' | 'String';
+  dataType: TagDataType;
   dataLogId?: string;
-  // Advanced TIA Inspector Properties
   triggerMode?: TriggerMode;
   triggerTag?: string;
   triggerBit?: number;
@@ -103,28 +136,28 @@ export interface UnifiedTag {
 
 export interface UnifiedDataLogConfig {
   id: string;
-  name: string; // e.g. 'Trend_Logs', 'Fast_Logs'
-  retentionDays?: number; // optional individual retention override
-  segmentHours?: number;  // optional individual segment time override
+  name: string;
+  retentionDays?: number;
+  segmentHours?: number;
   enabled: boolean;
 }
 
 export interface UnifiedAlarmTag {
   id: string;
-  name: string; // e.g. 'M101_Trip_Overload', 'Tank_High_Level'
+  name: string;
   alarmClass: 'Alarm' | 'Warning' | 'Event';
   triggerType: 'digital' | 'analog';
-  eventsPerDay: number; // e.g. 5 events per day per signal
-  count: number; // e.g. 10 identical signals
-  alarmLogId?: string; // id of target UnifiedAlarmLogConfig
+  eventsPerDay: number;
+  count: number;
+  alarmLogId?: string;
 }
 
 export interface UnifiedAlarmLogConfig {
   id: string;
-  name: string; // e.g. 'Alarms_log', 'Events_log'
-  entriesPerDay: number; // Manual or background events per day
-  retentionDays?: number; // optional individual retention override
-  segmentHours?: number;  // optional individual segment time override
+  name: string;
+  entriesPerDay: number;
+  retentionDays?: number;
+  segmentHours?: number;
   enabled: boolean;
 }
 
@@ -140,17 +173,23 @@ export interface CalculatedLogItem {
   segmentHours: number;
   totalSegments: number;
   rawSegmentMb: number;
-  sqliteSegmentMb: number; // multiple of 4 MB, min 4 MB
-  totalLogMb: number;      // total archive size in MB
+  sqliteSegmentMb: number;
+  totalLogMb: number;
   totalLogGb: number;
   storageOccupancyPct: number;
   enabled: boolean;
+  dailyRawBytes?: number;
+  segmentMdfGb?: number;
+  expressSegmentExceeded?: boolean;
 }
 
 export type NandClass = 'slc' | 'pslc' | 'mlc' | 'tlc' | 'qlc';
 
 export interface UnifiedConfig {
   deviceType: UnifiedDeviceType;
+  deviceModel?: UnifiedDeviceModel;
+  storageBackend?: UnifiedStorageBackend;
+  sqlEdition?: SqlServerEdition;
   retentionDays: number;
   segmentHours: number;
   perEntryBytes: number;
@@ -162,7 +201,7 @@ export interface UnifiedConfig {
   alarmsPerDay: number;
   includeAudit: boolean;
   auditEntriesPerDay: number;
-  storageMedium: 'sd_512m' | 'sd_2g' | 'sd_12g' | 'sd_32g' | 'usb_128g' | 'ssd_custom' | 'sd_custom_x52' | 'usb_custom';
+  storageMedium: StorageMediumKey;
   storageSizeGb: number;
   nandClass?: NandClass;
 }
@@ -207,9 +246,16 @@ export interface UnifiedResult {
   dailyWrittenGb: number;
   totalCardTbwTb: number;
   peCyclesUsed: number;
+  ratedPeCycles: number;
+  estimatedWearPct10Y: number;
+  storageBackend: UnifiedStorageBackend;
+  deviceModel: UnifiedDeviceModel;
+  maxAllowedLoggingTags: number;
+  maxAllowedLogs: number;
+  sqlLdfGb: number;
+  sqlExpressLimitExceeded: boolean;
   network: NetworkMetrics;
   warnings: string[];
-  // Multi-Log calculations
   logItems: CalculatedLogItem[];
   totalStorageUsedMb: number;
   totalStorageUsedGb: number;
@@ -218,6 +264,7 @@ export interface UnifiedResult {
 
 // WINCC COMFORT / ADVANCED
 export type ComfortDeviceType = 'comfort_panel' | 'rt_advanced';
+export type ComfortDeviceModel = 'ktp400_comfort' | 'comfort_panel' | 'rt_advanced';
 export type ComfortLogFormat = 'rdb' | 'csv';
 
 export interface ComfortDataLogConfig {
@@ -261,7 +308,11 @@ export interface CalculatedComfortLogItem {
   logMethod: 'circular' | 'segmented';
   entriesPerDay: number;
   retentionDays: number;
+  actualRetentionDays: number;
   recordsPerLog: number;
+  rawRecordsPerLog: number;
+  maxRecordsLimit: number;
+  exceededRecordsLimit: boolean;
   recommendedLogFiles: number;
   fileSizeMb: number;
   totalLogMb: number;
@@ -279,18 +330,18 @@ export interface ComfortTag {
   mode: 'cyclic' | 'onchange';
   cycleSec: number;
   count: number;
-  dataType?: 'Real' | 'LReal' | 'DInt' | 'Int' | 'Bool' | 'String';
+  dataType?: TagDataType;
   dataLogId?: string;
 }
 
 export interface ComfortConfig {
   deviceType: ComfortDeviceType;
+  deviceModel?: ComfortDeviceModel;
   format: ComfortLogFormat;
   retentionDays: number;
   recordsPerLog: number;
   logMethod: 'circular' | 'segmented';
   storageMediumMb: number;
-  // Multi-Log additions
   dataLogs?: ComfortDataLogConfig[];
   alarmLogs?: ComfortAlarmLogConfig[];
   alarmTags?: ComfortAlarmTag[];
@@ -298,7 +349,7 @@ export interface ComfortConfig {
   alarmsPerDay?: number;
   includeAudit?: boolean;
   auditEntriesPerDay?: number;
-  storageMedium?: 'sd_512m' | 'sd_2g' | 'sd_4g' | 'sd_12g' | 'sd_32g' | 'sd_custom' | 'sd_custom_x52' | 'usb_128g' | 'usb_custom' | 'ssd_custom';
+  storageMedium?: StorageMediumKey;
   storageSizeGb?: number;
   nandClass?: NandClass;
 }
@@ -316,7 +367,6 @@ export interface ComfortResult {
   trafficStatus: 'safe' | 'warning' | 'critical';
   network: NetworkMetrics;
   warnings: string[];
-  // Multi-Log and Flash Life additions
   logItems: CalculatedComfortLogItem[];
   totalStorageUsedMb: number;
   totalStorageUsedGb: number;
@@ -326,10 +376,16 @@ export interface ComfortResult {
   flashLifeReason?: 'overflow' | 'pc_rt' | 'zero_writes' | 'ok';
   totalCardTbwTb: number;
   peCyclesUsed: number;
+  ratedPeCycles: number;
+  estimatedWearPct10Y: number;
+  deviceModel: ComfortDeviceModel;
+  modelMaxRecordsPerLog: number;
+  totalSegmentsAcrossAllLogs: number;
+  maxAllowedTotalSegments: number;
   isa18AlarmAssessment?: Isa18AlarmAssessment;
 }
 
-// WINCC PROFESSIONAL
+// WINCC PROFESSIONAL & WINCC V7/V8
 export type SqlServerEdition = 'express' | 'standard_enterprise';
 
 export interface ProfessionalTag {
@@ -340,7 +396,7 @@ export interface ProfessionalTag {
   cycleSec: number;
   count: number;
   archiveType: 'fast' | 'slow';
-  dataType?: 'Real' | 'LReal' | 'DInt' | 'Int' | 'Bool' | 'String';
+  dataType?: TagDataType;
 }
 
 export interface ProfessionalAlarmTag {
@@ -360,6 +416,11 @@ export interface CalculatedSqlArchiveItem {
   nameRu: string;
   nameEn: string;
   segmentPeriod: 'day' | 'week' | 'month';
+  segmentCount: number;
+  segmentMdfGb: number;
+  segmentMdfMb: number;
+  segmentLdfGb: number;
+  expressSegmentExceeded: boolean;
   retentionDays: number;
   sizeGb: number;
   sizeMb: number;
@@ -389,13 +450,13 @@ export interface ProfessionalResult {
   fastEntriesPerDay: number;
   slowEntriesPerDay: number;
   alarmEntriesPerDay: number;
-  auditEntriesPerDay?: number;
+  auditEntriesPerDay: number;
   totalEntriesPerDay: number;
   totalRatePerSec: number;
   fastDatabaseSizeGb: number;
   slowDatabaseSizeGb: number;
   alarmDatabaseSizeGb: number;
-  auditDatabaseSizeGb?: number;
+  auditDatabaseSizeGb: number;
   totalMdfSizeGb: number;
   estimatedLdfSizeGb: number;
   totalStorageGb: number;
@@ -403,14 +464,29 @@ export interface ProfessionalResult {
   requiredIops: number;
   trafficStatus: 'safe' | 'warning' | 'critical';
   expressLimitExceeded: boolean;
+  maxSegmentMdfGb: number;
+  totalAttachedSegments: number;
+  segmentLimitExceeded: boolean;
   archiveItems: CalculatedSqlArchiveItem[];
   network: NetworkMetrics;
   warnings: string[];
   isa18AlarmAssessment?: Isa18AlarmAssessment;
 }
 
+export interface ProjectState {
+  schemaVersion: number;
+  unifiedTags: UnifiedTag[];
+  unifiedConfig: UnifiedConfig;
+  comfortTags: ComfortTag[];
+  comfortConfig: ComfortConfig;
+  proTags: ProfessionalTag[];
+  proConfig: ProfessionalConfig;
+  masterTags: MasterLoggingTag[];
+}
+
 export interface ToastMessage {
   id: string;
   type: 'success' | 'error' | 'info' | 'warning';
   message: string;
+  undoAction?: () => void;
 }

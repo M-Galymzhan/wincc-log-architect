@@ -1,105 +1,133 @@
 'use client';
-import React from 'react';
+
+import React, { useRef } from 'react';
+import Link from 'next/link';
 import { ActiveTab, Language } from '../lib/types';
 import { translations } from '../lib/i18n';
-import { Layers, HardDrive, Database, SlidersHorizontal } from 'lucide-react';
+import { Layers, HardDrive, Database, SlidersHorizontal, AlertTriangle } from 'lucide-react';
 
 interface NavigationTabsProps {
   activeTab: ActiveTab;
-  setActiveTab: (t: ActiveTab) => void;
   lang: Language;
-  warnings?: {
-    unified?: boolean;
-    comfort?: boolean;
-    professional?: boolean;
+  warningsCount?: {
+    unified?: number;
+    comfort?: number;
+    professional?: number;
   };
 }
 
-export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(({ activeTab, setActiveTab, lang, warnings }) => {
-  const t = translations[lang];
+export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(
+  ({ activeTab, lang, warningsCount }) => {
+    const t = translations[lang];
+    const linkRefs = useRef<Array<HTMLAnchorElement | null>>([]);
 
-  const tabs = [
-    {
-      id: 'unified' as ActiveTab,
-      label: t.tabUnified,
-      badge: t.tabUnifiedBadge,
-      icon: Layers,
-      color: '#00A3B5',
-      hasWarning: warnings?.unified,
-    },
-    {
-      id: 'comfort' as ActiveTab,
-      label: t.tabComfort,
-      badge: t.tabComfortBadge,
-      icon: HardDrive,
-      color: '#10B981',
-      hasWarning: warnings?.comfort,
-    },
-    {
-      id: 'professional' as ActiveTab,
-      label: t.tabProfessional,
-      badge: t.tabProfessionalBadge,
-      icon: Database,
-      color: '#2563EB',
-      hasWarning: warnings?.professional,
-    },
-    {
-      id: 'master_tags' as ActiveTab,
-      label: t.tabMasterTags,
-      badge: t.tabMasterTagsBadge,
-      icon: SlidersHorizontal,
-      color: '#F59E0B',
-    },
-  ];
+    const tabs = [
+      {
+        id: 'unified' as ActiveTab,
+        href: `/${lang}/unified`,
+        label: t.tabUnified,
+        badge: 'SQLite / MS SQL',
+        icon: Layers,
+        warnCount: warningsCount?.unified || 0,
+      },
+      {
+        id: 'comfort' as ActiveTab,
+        href: `/${lang}/comfort`,
+        label: t.tabComfort,
+        badge: t.tabComfortBadge,
+        icon: HardDrive,
+        warnCount: warningsCount?.comfort || 0,
+      },
+      {
+        id: 'professional' as ActiveTab,
+        href: `/${lang}/professional`,
+        label: t.tabProfessional,
+        badge: t.tabProfessionalBadge,
+        icon: Database,
+        warnCount: warningsCount?.professional || 0,
+      },
+      {
+        id: 'master_tags' as ActiveTab,
+        href: `/${lang}/master-tags`,
+        label: t.tabMasterTags,
+        badge: t.tabMasterTagsBadge,
+        icon: SlidersHorizontal,
+        warnCount: 0,
+      },
+    ];
 
-  return (
-    <div
-      role="tablist"
-      aria-label="WinCC Systems"
-      className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3 p-1.5 sm:p-2 rounded-2xl glass-panel w-full max-w-[1560px] mx-auto mb-6 shadow-md"
-    >
-      {tabs.map((tab) => {
-        const Icon = tab.icon;
-        const isActive = activeTab === tab.id;
-        return (
-          <button
-            key={tab.id}
-            role="tab"
-            aria-selected={isActive}
-            id={`tab-${tab.id}`}
-            aria-controls={`tabpanel-${tab.id}`}
-            onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center justify-between gap-1.5 sm:gap-2 py-2.5 px-2.5 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer relative ${
-              isActive
-                ? 'bg-gradient-to-r from-[#00646E] to-[#00828F] text-white shadow-lg shadow-[#00646E]/30 ring-1 ring-white/20'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/40 dark:hover:bg-slate-800/50'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-              <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-              <span className="truncate">{tab.label}</span>
-              {tab.hasWarning && (
-                <span
-                  title={t.tabHasWarnings}
-                  className="w-2 h-2 rounded-full bg-amber-400 dark:bg-amber-300 ring-2 ring-amber-500/50 animate-pulse shrink-0 inline-block"
-                  aria-label={t.tabHasWarnings}
-                />
-              )}
-            </div>
-            <span
-              className={`text-xs font-mono px-2 py-0.5 rounded-full border whitespace-nowrap shrink-0 hidden sm:inline-block ${
+    const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        linkRefs.current[nextIdx]?.focus();
+      }
+    };
+
+    return (
+      <nav
+        aria-label={lang === 'ru' ? 'Платформы Siemens WinCC' : 'Siemens WinCC platforms'}
+        className="grid grid-cols-2 xl:grid-cols-4 gap-2 p-1.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 w-full max-w-[1560px] mx-auto mb-5 no-print"
+      >
+        {tabs.map((tab, idx) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <Link
+              key={tab.id}
+              ref={(el) => {
+                linkRefs.current[idx] = el;
+              }}
+              href={tab.href}
+              aria-current={isActive ? 'page' : undefined}
+              onKeyDown={(e) => handleKeyDown(e, idx)}
+              className={`min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
                 isActive
-                  ? 'bg-white/20 text-white border-white/30'
-                  : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                  ? 'bg-[#00646E] text-white'
+                  : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              {tab.badge}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-});
+              <span className="flex items-center gap-2 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{tab.label}</span>
+              </span>
+
+              <span className="flex items-center gap-1.5 shrink-0">
+                {tab.warnCount > 0 && (
+                  <span
+                    title={t.tabHasWarnings}
+                    aria-label={`${tab.warnCount} ${lang === 'ru' ? 'предупреждений' : 'warnings'}`}
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-mono num-tabular font-semibold ${
+                      isActive
+                        ? 'bg-amber-400 text-amber-950'
+                        : 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                    {tab.warnCount}
+                  </span>
+                )}
+                <span
+                  className={`hidden sm:inline-block text-[11px] font-mono px-1.5 py-0.5 rounded ${
+                    isActive
+                      ? 'bg-white/15 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              </span>
+            </Link>
+          );
+        })}
+      </nav>
+    );
+  }
+);
 
 NavigationTabs.displayName = 'NavigationTabs';

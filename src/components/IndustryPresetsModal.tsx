@@ -1,9 +1,11 @@
 'use client';
-import React, { useEffect } from 'react';
+
+import React from 'react';
 import { ActiveTab, Language } from '../lib/types';
 import { translations } from '../lib/i18n';
 import { INDUSTRY_PRESETS, IndustryPreset } from '../lib/presets';
-import { X, Droplets, Flame, ShieldCheck, Wind, Check, Sparkles, Layers } from 'lucide-react';
+import { Droplets, Flame, ShieldCheck, Wind, Check, Layers } from 'lucide-react';
+import { Modal } from './ui/Modal';
 
 interface IndustryPresetsModalProps {
   isOpen: boolean;
@@ -22,124 +24,98 @@ export const IndustryPresetsModal: React.FC<IndustryPresetsModalProps> = ({
 }) => {
   const t = translations[lang];
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
-
   const renderIcon = (iconName: string) => {
-    const props = { className: 'w-6 h-6 text-cyan-600 dark:text-cyan-400' };
     switch (iconName) {
       case 'Droplets':
-        return <Droplets {...props} />;
+        return <Droplets className="w-5 h-5 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />;
       case 'Flame':
-        return <Flame {...props} className="w-6 h-6 text-amber-600 dark:text-amber-400" />;
+        return <Flame className="w-5 h-5 text-amber-700 dark:text-amber-400" aria-hidden="true" />;
       case 'ShieldCheck':
-        return <ShieldCheck {...props} className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />;
+        return <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />;
       case 'Wind':
-        return <Wind {...props} className="w-6 h-6 text-sky-600 dark:text-sky-400" />;
+        return <Wind className="w-5 h-5 text-sky-700 dark:text-sky-400" aria-hidden="true" />;
       default:
-        return <Layers {...props} />;
+        return <Layers className="w-5 h-5 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />;
     }
   };
 
   const getTagSummary = (preset: IndustryPreset) => {
-    if (activeTab === 'unified') {
-      const totalCount = preset.unifiedTags.reduce((sum, tag) => sum + tag.count, 0);
-      return `${preset.unifiedTags.length} ${lang === 'ru' ? 'групп' : 'groups'} (${totalCount} ${t.presetTagCount})`;
-    } else if (activeTab === 'comfort') {
-      const totalCount = preset.comfortTags.reduce((sum, tag) => sum + tag.count, 0);
-      return `${preset.comfortTags.length} ${lang === 'ru' ? 'групп' : 'groups'} (${totalCount} ${t.presetTagCount})`;
-    } else {
-      const totalCount = preset.proTags.reduce((sum, tag) => sum + tag.count, 0);
-      return `${preset.proTags.length} ${lang === 'ru' ? 'групп' : 'groups'} (${totalCount} ${t.presetTagCount})`;
-    }
+    const list =
+      activeTab === 'comfort'
+        ? preset.comfortTags
+        : activeTab === 'professional'
+          ? preset.proTags
+          : preset.unifiedTags;
+    const totalCount = list.reduce((sum, tag) => sum + tag.count, 0);
+    return `${list.length} ${lang === 'ru' ? 'групп' : 'groups'} (${totalCount} ${t.presetTagCount})`;
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-fade-in">
-      <div 
-        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden text-slate-900 dark:text-white"
-        role="dialog"
-        aria-modal="true"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200 dark:border-cyan-800">
-              <Sparkles className="w-5 h-5 text-cyan-600 dark:text-cyan-400" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-                {t.presetModalTitle}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {t.presetModalSub}
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition"
-            aria-label="Close"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="industry-presets-title"
+      title={t.presetModalTitle}
+      subtitle={t.presetModalSub}
+      closeLabel={t.btnCancel}
+      maxWidthClass="max-w-4xl"
+      icon={
+        <div className="w-9 h-9 rounded-lg bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] flex items-center justify-center">
+          <Layers className="w-5 h-5" aria-hidden="true" />
         </div>
-
-        {/* Presets Grid */}
-        <div className="p-6 overflow-y-auto space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {INDUSTRY_PRESETS.map((preset) => (
-              <div
-                key={preset.id}
-                className="group relative flex flex-col justify-between p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 hover:border-cyan-500/50 hover:shadow-lg dark:hover:shadow-cyan-950/20 transition duration-200"
-              >
-                <div>
-                  <div className="flex items-start gap-3 mb-3">
-                    <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 group-hover:scale-105 transition">
-                      {renderIcon(preset.icon)}
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        {lang === 'ru' ? preset.nameRu : preset.nameEn}
-                      </h3>
-                      <span className="inline-block mt-0.5 text-[11px] font-medium text-cyan-600 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/50 px-2 py-0.5 rounded border border-cyan-200/60 dark:border-cyan-800/60">
-                        {getTagSummary(preset)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-4">
-                    {lang === 'ru' ? preset.descRu : preset.descEn}
-                  </p>
+      }
+    >
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {INDUSTRY_PRESETS.map((preset) => (
+          <div
+            key={preset.id}
+            className="flex flex-col justify-between p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1524] hover:border-[#00646E] dark:hover:border-[#22C4D6] transition-colors"
+          >
+            <div>
+              <div className="flex items-start gap-3 mb-3">
+                <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0">
+                  {renderIcon(preset.icon)}
                 </div>
-
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                    Siemens TIA Portal Validated
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {lang === 'ru' ? preset.nameRu : preset.nameEn}
+                  </h3>
+                  <span className="inline-block mt-1 text-xs font-mono num-tabular text-[#00646E] dark:text-[#22C4D6]">
+                    {getTagSummary(preset)}
                   </span>
-                  <button
-                    onClick={() => {
-                      onSelectPreset(preset);
-                      onClose();
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white shadow-sm hover:shadow transition"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    {t.presetApplyBtn}
-                  </button>
                 </div>
               </div>
-            ))}
+
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-4">
+                {lang === 'ru' ? preset.descRu : preset.descEn}
+              </p>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                {preset.enableAudit
+                  ? lang === 'ru'
+                    ? 'Включает Audit Trail (GMP)'
+                    : 'Includes Audit Trail (GMP)'
+                  : lang === 'ru'
+                    ? 'Типовой профиль TIA Portal'
+                    : 'TIA Portal engineering profile'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectPreset(preset);
+                  onClose();
+                }}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#00646E] hover:bg-[#004F57] text-white transition-colors cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t.presetApplyBtn}</span>
+              </button>
+            </div>
           </div>
-        </div>
+        ))}
       </div>
-    </div>
+    </Modal>
   );
 };

@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og';
 
-export const alt = 'Siemens WinCC Log & Storage Architect';
+export const alt = 'Siemens WinCC Log & Storage Architect v3.0.0';
 export const size = {
   width: 1200,
   height: 630,
@@ -17,40 +17,12 @@ export default async function Image() {
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
-          backgroundColor: '#070D18',
-          padding: '60px 70px',
+          backgroundColor: '#0B1120',
+          padding: '60px 72px',
           fontFamily: 'system-ui, -apple-system, sans-serif',
-          position: 'relative',
-          overflow: 'hidden',
+          borderTop: '8px solid #00646E',
         }}
       >
-        {/* Subtle background glow accents */}
-        <div
-          style={{
-            position: 'absolute',
-            top: '-120px',
-            right: '-100px',
-            width: '500px',
-            height: '500px',
-            borderRadius: '50%',
-            background: 'radial-gradient(circle, rgba(0, 163, 181, 0.22) 0%, rgba(7, 13, 24, 0) 70%)',
-            display: 'flex',
-          }}
-        />
-        <div
-          style={{
-            position: 'absolute',
-            bottom: '-150px',
-            left: '-100px',
-            width: '550px',
-            height: '550px',
-            borderRadius: '50%',
-            background: 'radial-gradient(circle, rgba(0, 100, 110, 0.3) 0%, rgba(7, 13, 24, 0) 70%)',
-            display: 'flex',
-          }}
-        />
-
-        {/* Top bar: Brand & Version */}
         <div
           style={{
             display: 'flex',
@@ -60,27 +32,24 @@ export default async function Image() {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            {/* Logo Badge */}
             <div
               style={{
-                width: '56px',
-                height: '56px',
-                borderRadius: '16px',
-                background: 'linear-gradient(135deg, #00646E 0%, #00A3B5 100%)',
+                width: '54px',
+                height: '54px',
+                borderRadius: '12px',
+                backgroundColor: '#00646E',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: '0 8px 24px rgba(0, 100, 110, 0.4)',
               }}
             >
-              {/* Microchip icon in SVG */}
               <svg
-                width="32"
-                height="32"
+                width="30"
+                height="30"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="#FFFFFF"
-                strokeWidth="2.5"
+                strokeWidth="2.4"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
@@ -90,159 +59,84 @@ export default async function Image() {
               </svg>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column' }}>
-              <span
-                style={{
-                  fontSize: '22px',
-                  fontWeight: 800,
-                  color: '#FFFFFF',
-                  letterSpacing: '0.04em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Siemens SIMATIC
+              <span style={{ fontSize: '20px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '0.04em' }}>
+                WINCC LOG ARCHITECT
               </span>
-              <span style={{ fontSize: '14px', color: '#00A3B5', fontWeight: 600 }}>
-                TIA Portal V14 – V21+ & WinCC V7/V8 Hub
+              <span style={{ fontSize: '15px', color: '#22C4D6', fontWeight: 600 }}>
+                TIA Portal V14-V21+ &amp; WinCC V7/V8 Sizing Workbench
               </span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                border: '1px solid rgba(16, 185, 129, 0.35)',
-                padding: '6px 16px',
-                borderRadius: '999px',
-              }}
-            >
-              <div
-                style={{
-                  width: '8px',
-                  height: '8px',
-                  borderRadius: '50%',
-                  backgroundColor: '#10B981',
-                  display: 'flex',
-                }}
-              />
-              <span style={{ color: '#34D399', fontSize: '14px', fontWeight: 700, fontFamily: 'monospace' }}>
-                v2.18.0
-              </span>
-            </div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              backgroundColor: '#111827',
+              border: '1px solid #00646E',
+              padding: '8px 18px',
+              borderRadius: '8px',
+              color: '#22C4D6',
+              fontSize: '16px',
+              fontWeight: 700,
+              fontFamily: 'monospace',
+            }}
+          >
+            v3.0.0
           </div>
         </div>
 
-        {/* Center content: Main Title and Description */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <h1
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div
             style={{
               fontSize: '52px',
-              fontWeight: 900,
-              color: '#FFFFFF',
-              lineHeight: 1.15,
+              fontWeight: 800,
+              color: '#F8FAFC',
+              lineHeight: 1.12,
               letterSpacing: '-0.02em',
-              margin: 0,
               display: 'flex',
               flexDirection: 'column',
             }}
           >
-            <span>WinCC Log & Storage</span>
-            <span
-              style={{
-                background: 'linear-gradient(90deg, #00A3B5 0%, #38BDF8 100%)',
-                backgroundClip: 'text',
-                color: 'transparent',
-              }}
-            >
-              Architect
-            </span>
-          </h1>
-          <p
+            <span>Siemens WinCC Log &amp;</span>
+            <span style={{ color: '#22C4D6' }}>Storage Architect</span>
+          </div>
+          <div
             style={{
-              fontSize: '20px',
+              fontSize: '21px',
               color: '#94A3B8',
               lineHeight: 1.45,
-              maxWidth: '920px',
-              margin: 0,
+              maxWidth: '940px',
             }}
           >
-            Инженерный расчет и валидация хранилищ архивов TIA Portal: SQLite WAL, RDB/CSV, MS SQL,
-            ресурс Flash-памяти (TBW) и сигнализация по ISA-18.2 / EEMUA 191.
-          </p>
+            Engineering sizing for SQLite WAL, MS SQL Server, Comfort RDB/CSV, industrial SD endurance,
+            S7comm bandwidth, ISA-18.2 alarm load, and TIA Portal XLSX export.
+          </div>
         </div>
 
-        {/* Bottom Feature Badges */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '12px',
-            flexWrap: 'wrap',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              backgroundColor: 'rgba(255, 255, 255, 0.05)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              padding: '10px 18px',
-              borderRadius: '12px',
-              color: '#E2E8F0',
-              fontSize: '15px',
-              fontWeight: 600,
-            }}
-          >
-            WinCC Unified (SQLite WAL)
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              backgroundColor: 'rgba(255, 255, 255, 0.05)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              padding: '10px 18px',
-              borderRadius: '12px',
-              color: '#E2E8F0',
-              fontSize: '15px',
-              fontWeight: 600,
-            }}
-          >
-            Comfort / Advanced (500k Limit)
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              backgroundColor: 'rgba(255, 255, 255, 0.05)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              padding: '10px 18px',
-              borderRadius: '12px',
-              color: '#E2E8F0',
-              fontSize: '15px',
-              fontWeight: 600,
-            }}
-          >
-            Professional (Fast / Slow Logging)
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              backgroundColor: 'rgba(0, 163, 181, 0.15)',
-              border: '1px solid rgba(0, 163, 181, 0.3)',
-              padding: '10px 18px',
-              borderRadius: '12px',
-              color: '#38BDF8',
-              fontSize: '15px',
-              fontWeight: 700,
-            }}
-          >
-            30-Col TIA Portal XLSX Export
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          {[
+            'WinCC Unified (SQLite / MS SQL)',
+            'Comfort 10k / 50k / 500k Limits',
+            'WinCC Pro (Fast <=60s / Slow)',
+            '30-Col TIA Portal XLSX',
+          ].map((label) => (
+            <div
+              key={label}
+              style={{
+                display: 'flex',
+                backgroundColor: '#111827',
+                border: '1px solid #334155',
+                padding: '10px 16px',
+                borderRadius: '8px',
+                color: '#E2E8F0',
+                fontSize: '15px',
+                fontWeight: 600,
+              }}
+            >
+              {label}
+            </div>
+          ))}
         </div>
       </div>
     ),

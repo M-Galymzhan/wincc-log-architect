@@ -1,8 +1,21 @@
 'use client';
-import React, { useState, useEffect } from 'react';
-import { ActiveTab, Language, UnifiedResult, UnifiedConfig, ComfortResult, ComfortConfig, ProfessionalResult, ProfessionalConfig, ToastMessage } from '../lib/types';
+
+import React, { useState } from 'react';
+import {
+  ActiveTab,
+  Language,
+  UnifiedResult,
+  UnifiedConfig,
+  ComfortResult,
+  ComfortConfig,
+  ProfessionalResult,
+  ProfessionalConfig,
+  ToastMessage,
+} from '../lib/types';
 import { translations } from '../lib/i18n';
-import { X, Copy, Check, CheckSquare, Square, RotateCcw, ShieldCheck, HardDrive, Sliders } from 'lucide-react';
+import { normalizeStorageMedium } from '../lib/calculator/mlfbCatalog';
+import { Copy, Check, RotateCcw, ShieldCheck, Sliders, ClipboardList } from 'lucide-react';
+import { Modal } from './ui/Modal';
 
 interface TiaCheatSheetModalProps {
   isOpen: boolean;
@@ -28,22 +41,30 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
   const t = translations[lang];
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [modalView, setModalView] = useState<'properties' | 'checklist'>('properties');
+  const [targetPlatform, setTargetPlatform] = useState<'unified' | 'comfort' | 'professional'>('unified');
   const [checkedRules, setCheckedRules] = useState<Record<number, boolean>>(() => {
     if (typeof window !== 'undefined') {
       try {
         const saved = localStorage.getItem('wincc_storage_checklist');
         if (saved) return JSON.parse(saved);
-      } catch {}
+      } catch {
+        // Ignore storage errors
+      }
     }
     return {};
   });
+
+  const effectiveTab: 'unified' | 'comfort' | 'professional' =
+    activeTab === 'master_tags' ? targetPlatform : activeTab;
 
   const toggleRule = (ruleNum: number) => {
     setCheckedRules((prev) => {
       const next = { ...prev, [ruleNum]: !prev[ruleNum] };
       try {
         localStorage.setItem('wincc_storage_checklist', JSON.stringify(next));
-      } catch {}
+      } catch {
+        // Ignore storage errors
+      }
       return next;
     });
   };
@@ -53,74 +74,60 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
     setCheckedRules(allChecked);
     try {
       localStorage.setItem('wincc_storage_checklist', JSON.stringify(allChecked));
-    } catch {}
-    if (onShowToast) onShowToast(lang === 'ru' ? 'Все 6 правил отмечены' : 'All 6 rules checked', 'info');
+    } catch {
+      // Ignore storage errors
+    }
+    onShowToast?.(lang === 'ru' ? 'Все 6 правил отмечены' : 'All 6 rules checked', 'info');
   };
 
   const handleResetChecklist = () => {
     setCheckedRules({});
     try {
       localStorage.removeItem('wincc_storage_checklist');
-    } catch {}
-    if (onShowToast) onShowToast(lang === 'ru' ? 'Отметки чек-листа сброшены' : 'Checklist reset', 'info');
+    } catch {
+      // Ignore storage errors
+    }
+    onShowToast?.(lang === 'ru' ? 'Отметки чек-листа сброшены' : 'Checklist reset', 'info');
   };
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
 
   const copyToClipboard = (key: string, value: string) => {
     navigator.clipboard.writeText(value);
     setCopiedKey(key);
-    if (onShowToast) onShowToast(t.toastCopied, 'success');
-    setTimeout(() => setCopiedKey(null), 2000);
+    onShowToast?.(t.toastCopied, 'success');
+    window.setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  // Generate cheat items based on active tab
-  let title = '';
-  let items: { label: string; value: string; tip: string }[] = [];
+  let subtitle = '';
+  const items: { label: string; value: string; tip: string }[] = [];
 
-  if (activeTab === 'unified') {
-    title = lang === 'ru'
-      ? 'WinCC Unified — Свойства Data Logs и Alarm Logs (TIA Portal)'
-      : 'WinCC Unified — Data Logs & Alarm Logs Properties (TIA Portal)';
-    const isUsb = unifiedData.config.storageMedium === 'usb_128g';
-    const isX52 = unifiedData.config.storageMedium === 'sd_custom_x52';
-    const path = unifiedData.config.deviceType === 'ucp'
-      ? (isUsb ? '/media/simatic/X61' : isX52 ? '/media/simatic/X52' : '/media/simatic/X51')
-      : 'C:\\ProgramData\\Siemens\\Automation\\LogData';
-    const storageTip = unifiedData.config.deviceType === 'ucp'
-      ? (isUsb
-          ? (lang === 'ru' ? 'USB-накопитель в разъеме X61 панели Unified Comfort' : 'USB flash drive in port X61 of Unified Comfort')
-          : isX52
-          ? (lang === 'ru' ? 'Пользовательская SD-карта в слоте X52 (High Endurance / Industrial)' : 'User SD card in Slot X52 (High Endurance / Industrial)')
-          : t.cheatTipStoragePathUcp)
-      : t.cheatTipStoragePathPc;
+  if (effectiveTab === 'unified') {
+    subtitle =
+      lang === 'ru'
+        ? 'WinCC Unified: свойства Data Logs и Alarm Logs в TIA Portal'
+        : 'WinCC Unified: Data Logs & Alarm Logs Properties in TIA Portal';
 
-    const logItems = unifiedData.result.logItems && unifiedData.result.logItems.length > 0
-      ? unifiedData.result.logItems
-      : [];
+    const normMedium = normalizeStorageMedium(unifiedData.config.storageMedium);
+    const isUsb = normMedium === 'usb_16g' || normMedium === 'usb_custom';
+    const isPcRt = unifiedData.config.deviceType === 'pc_rt' || unifiedData.config.deviceModel === 'pc_rt';
+    const path = isPcRt
+      ? unifiedData.result.storageBackend === 'mssql'
+        ? 'Microsoft SQL Server (WinCC Unified RT)'
+        : 'C:\\ProgramData\\Siemens\\Automation\\LogData'
+      : isUsb
+        ? '/media/simatic/X61'
+        : '/media/simatic/X51';
 
-    items = [];
-
-    logItems.forEach((log) => {
+    unifiedData.result.logItems.forEach((log) => {
       const segTimeStr = `${Math.floor(log.segmentHours / 24)}.${String(log.segmentHours % 24).padStart(2, '0')}:00:00`;
-
       items.push({
         label: `[${log.name}] Maximum segment size (MB)`,
         value: `${log.sqliteSegmentMb} MB`,
-        tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} • ${t.cheatTipMultiple4Mb}`,
+        tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipMultiple4Mb}`,
       });
       items.push({
         label: `[${log.name}] Maximum log size (MB)`,
         value: `${log.totalLogMb} MB`,
-        tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} • ${t.cheatTipTotalLog}`,
+        tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipTotalLog}`,
       });
       items.push({
         label: `[${log.name}] Segment time period`,
@@ -137,65 +144,39 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
     items.push({
       label: 'Storage location (Path)',
       value: path,
-      tip: storageTip,
+      tip: isPcRt
+        ? t.cheatTipStoragePathPc
+        : isUsb
+          ? lang === 'ru'
+            ? 'USB-порт X61-X64 (поддерживаются FAT32, NTFS и exFAT).'
+            : 'USB port X61-X64 (FAT32, NTFS, and exFAT supported).'
+          : lang === 'ru'
+            ? 'Слот X51 (Data SD Card) на панели Unified Comfort. Слот X50 зарезервирован для системной карты.'
+            : 'Slot X51 (Data SD Card) on Unified Comfort Panel. Slot X50 is reserved for the system card.',
     });
+  } else if (effectiveTab === 'comfort') {
+    subtitle =
+      lang === 'ru'
+        ? 'WinCC Comfort / Advanced: свойства Historical Data в TIA Portal'
+        : 'WinCC Comfort / Advanced: Historical Data Properties in TIA Portal';
 
-    if (unifiedData.config.deviceType === 'ucp') {
-      const isSdxc = isX52 && (unifiedData.config.storageSizeGb || 0) > 32;
+    comfortData.result.logItems.forEach((log) => {
       items.push({
-        label: 'File system (Slot requirements)',
-        value: isX52
-          ? (isSdxc ? 'NTFS (recommended) / FAT32 [exFAT not supported]' : 'NTFS (recommended) / FAT32')
-          : isUsb
-          ? 'NTFS / FAT32 / exFAT'
-          : 'Siemens System Card (Pre-formatted FAT32 / MBR)',
-        tip: isX52
-          ? (lang === 'ru' ? 'Слот X52 поддерживает только NTFS и FAT32. Заводской exFAT не распознается.' : 'Slot X52 supports NTFS and FAT32 only. Factory exFAT is not supported.')
-          : t.cheatTipMultiple4Mb,
+        label: `[${log.name}] Data records per log`,
+        value: log.recordsPerLog.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US'),
+        tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipRecordsPerLog}`,
       });
-    }
-  } else if (activeTab === 'comfort') {
-    title = lang === 'ru'
-      ? 'WinCC Comfort / Advanced — Свойства Data Logs и Alarm Logs (TIA Portal)'
-      : 'WinCC Comfort / Advanced — Historical Data Properties (TIA Portal)';
-
-    const logItems = comfortData.result.logItems && comfortData.result.logItems.length > 0
-      ? comfortData.result.logItems
-      : [];
-
-    items = [];
-
-    if (logItems.length > 0) {
-      logItems.forEach((log) => {
-        items.push({
-          label: `[${log.name}] Max. number of data records per log`,
-          value: `${log.recordsPerLog.toLocaleString()}`,
-          tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} • ${t.cheatTipRecordsPerLog}`,
-        });
-        items.push({
-          label: `[${log.name}] Sequence of log files`,
-          value: `${log.recommendedLogFiles}`,
-          tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} • ${t.cheatTipSequenceFiles}`,
-        });
-        items.push({
-          label: `[${log.name}] Log type / Storage location`,
-          value: log.format === 'rdb' ? 'RDB (binary)' : 'CSV (ASCII)',
-          tip: t.cheatTipFormat,
-        });
-        items.push({
-          label: `[${log.name}] Path to storage`,
-          value: log.path,
-          tip: comfortData.config.deviceType === 'comfort_panel' ? t.cheatTipComfortStoragePath : t.cheatTipComfortStoragePathPc,
-        });
+      items.push({
+        label: `[${log.name}] Sequence of log files`,
+        value: String(log.recommendedLogFiles),
+        tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipSequenceFiles}`,
       });
-    } else {
-      items = [
-        { label: 'Data records per log', value: `${comfortData.config.recordsPerLog.toLocaleString()}`, tip: t.cheatTipRecordsPerLog },
-        { label: 'Sequence of log files', value: `${comfortData.result.recommendedLogFiles}`, tip: t.cheatTipSequenceFiles },
-        { label: 'Log type / Storage location', value: comfortData.config.format === 'rdb' ? 'RDB (binary)' : 'CSV (ASCII)', tip: t.cheatTipFormat },
-        { label: 'Path to storage', value: comfortData.config.deviceType === 'comfort_panel' ? '\\Storage Card SD\\Logs' : 'C:\\Logs', tip: comfortData.config.deviceType === 'comfort_panel' ? t.cheatTipComfortStoragePath : t.cheatTipComfortStoragePathPc },
-      ];
-    }
+      items.push({
+        label: `[${log.name}] Log type / Path`,
+        value: `${log.format === 'rdb' ? 'RDB' : 'CSV'} (${log.path})`,
+        tip: t.cheatTipFormat,
+      });
+    });
 
     if (comfortData.config.deviceType === 'comfort_panel') {
       items.push({
@@ -205,343 +186,249 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
       });
     }
   } else {
-    title = lang === 'ru'
-      ? 'WinCC Professional — Архивация тегов и SQL Server'
-      : 'WinCC Professional — Tag Logging & SQL Server';
-    if (proData.result.archiveItems && proData.result.archiveItems.length > 0) {
-      items = [
-        { 
-          label: 'Total SQL Storage (MDF + LDF)', 
-          value: `${proData.result.totalStorageGb.toFixed(2)} GB`, 
-          tip: t.cheatTipProTotalDb 
-        },
-        { 
-          label: 'Required Disk Performance', 
-          value: `${proData.result.requiredIops} IOPS`, 
-          tip: lang === 'ru' ? 'Расчетная дисковая нагрузка SQL Server' : 'Estimated SQL Server disk IOPS workload' 
-        },
-      ];
-      proData.result.archiveItems.forEach(arch => {
-        const segLabel = arch.segmentPeriod === 'day' ? t.proPeriodDay : arch.segmentPeriod === 'week' ? t.proPeriodWeek : t.proPeriodMonth;
-        items.push({
-          label: `[${arch.name}] Segment time period`,
-          value: segLabel,
-          tip: `${lang === 'ru' ? arch.nameRu : arch.nameEn} • ${t.cheatTipProSegmentPeriod}`,
-        });
-        items.push({
-          label: `[${arch.name}] Max size of all segments`,
-          value: `${arch.sizeGb.toFixed(2)} GB`,
-          tip: `${lang === 'ru' ? arch.nameRu : arch.nameEn} (MDF)`,
-        });
-        items.push({
-          label: `[${arch.name}] Storage Path`,
-          value: arch.path,
-          tip: lang === 'ru' ? 'Каталог размещения архива на сервере SCADA' : 'Archive directory on SCADA Server',
-        });
+    subtitle =
+      lang === 'ru'
+        ? 'WinCC Professional / V7-V8: свойства Tag Logging и SQL Server'
+        : 'WinCC Professional / V7-V8: Tag Logging & SQL Server Properties';
+
+    items.push({
+      label: 'Total SQL Storage (MDF + LDF)',
+      value: `${proData.result.totalStorageGb.toFixed(2)} GB`,
+      tip: t.cheatTipProTotalDb,
+    });
+    items.push({
+      label: 'Attached SQL Segments',
+      value: `${proData.result.totalAttachedSegments} / 200`,
+      tip:
+        lang === 'ru'
+          ? 'Рекомендация Siemens: не более 200 одновременно подключенных сегментов.'
+          : 'Siemens guideline: keep total attached segments <= 200.',
+    });
+
+    proData.result.archiveItems.forEach((arch) => {
+      const segLabel =
+        arch.segmentPeriod === 'day'
+          ? t.proPeriodDay
+          : arch.segmentPeriod === 'week'
+            ? t.proPeriodWeek
+            : t.proPeriodMonth;
+      items.push({
+        label: `[${arch.name}] Segment period / Single MDF`,
+        value: `${segLabel} / ${arch.segmentMdfGb.toFixed(2)} GB`,
+        tip: `${lang === 'ru' ? arch.nameRu : arch.nameEn} (${arch.segmentCount} seg.)`,
       });
-    } else {
-      items = [
-        { label: 'Segment time period', value: proData.config.segmentPeriod === 'day' ? t.proPeriodDay : proData.config.segmentPeriod === 'week' ? t.proPeriodWeek : t.proPeriodMonth, tip: t.cheatTipProSegmentPeriod },
-        { label: 'Max size of all segments', value: `${proData.result.totalStorageGb.toFixed(2)} GB`, tip: t.cheatTipProTotalDb },
-        { label: 'Fast Tag Logging Archive (MDF)', value: `${proData.result.fastDatabaseSizeGb.toFixed(2)} GB`, tip: t.cheatTipProFast },
-        { label: 'Slow Tag Logging Archive (MDF)', value: `${proData.result.slowDatabaseSizeGb.toFixed(2)} GB`, tip: t.cheatTipProSlow },
-      ];
-    }
+      items.push({
+        label: `[${arch.name}] Max size of all segments`,
+        value: `${arch.sizeGb.toFixed(2)} GB`,
+        tip: arch.path,
+      });
+    });
   }
 
   const checklistRules = [
-    {
-      num: 1,
-      title: t.storageChecklistRule1Title,
-      badge: t.storageChecklistRule1Badge,
-      desc: t.storageChecklistRule1Desc,
-    },
-    {
-      num: 2,
-      title: t.storageChecklistRule2Title,
-      badge: t.storageChecklistRule2Badge,
-      desc: t.storageChecklistRule2Desc,
-    },
-    {
-      num: 3,
-      title: t.storageChecklistRule3Title,
-      badge: t.storageChecklistRule3Badge,
-      desc: t.storageChecklistRule3Desc,
-    },
-    {
-      num: 4,
-      title: t.storageChecklistRule4Title,
-      badge: t.storageChecklistRule4Badge,
-      desc: t.storageChecklistRule4Desc,
-    },
-    {
-      num: 5,
-      title: t.storageChecklistRule5Title,
-      badge: t.storageChecklistRule5Badge,
-      desc: t.storageChecklistRule5Desc,
-    },
-    {
-      num: 6,
-      title: t.storageChecklistRule6Title,
-      badge: t.storageChecklistRule6Badge,
-      desc: t.storageChecklistRule6Desc,
-    },
+    { num: 1, title: t.storageChecklistRule1Title, badge: t.storageChecklistRule1Badge, desc: t.storageChecklistRule1Desc },
+    { num: 2, title: t.storageChecklistRule2Title, badge: t.storageChecklistRule2Badge, desc: t.storageChecklistRule2Desc },
+    { num: 3, title: t.storageChecklistRule3Title, badge: t.storageChecklistRule3Badge, desc: t.storageChecklistRule3Desc },
+    { num: 4, title: t.storageChecklistRule4Title, badge: t.storageChecklistRule4Badge, desc: t.storageChecklistRule4Desc },
+    { num: 5, title: t.storageChecklistRule5Title, badge: t.storageChecklistRule5Badge, desc: t.storageChecklistRule5Desc },
+    { num: 6, title: t.storageChecklistRule6Title, badge: t.storageChecklistRule6Badge, desc: t.storageChecklistRule6Desc },
   ];
 
   const checkedCount = Object.values(checkedRules).filter(Boolean).length;
 
-  const handleCopyAll = () => {
-    const text = items.map((i) => `${i.label}: ${i.value}`).join('\n');
-    copyToClipboard('ALL', text);
-  };
-
-  const handleCopyChecklist = () => {
-    const text = [
-      `=== ${t.storageChecklistTitle} ===`,
-      `${t.storageChecklistSubtitle}`,
-      `Status: ${checkedCount}/6 verified\n`,
-      ...checklistRules.map(
-        (r) => `[${checkedRules[r.num] ? 'X' : ' '}] ${r.title}\n    ${r.desc}`
-      ),
-    ].join('\n\n');
-    copyToClipboard('CHECKLIST', text);
-  };
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in duration-150">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cheat-sheet-title"
-        className="glass-panel w-full max-w-2xl max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-3xl shadow-2xl relative border border-white/20 dark:border-slate-700"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <div>
-            <h3 id="cheat-sheet-title" className="font-bold text-lg text-slate-900 dark:text-white flex items-center gap-2">
-              <Copy className="w-5 h-5 text-[#00A3B5]" />
-              {t.cheatTitle}
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{title}</p>
-          </div>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="cheat-sheet-title"
+      title={t.cheatTitle}
+      subtitle={subtitle}
+      closeLabel={t.btnCancel}
+      maxWidthClass="max-w-2xl"
+      icon={
+        <div className="w-9 h-9 rounded-lg bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] flex items-center justify-center">
+          <ClipboardList className="w-5 h-5" aria-hidden="true" />
+        </div>
+      }
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            aria-label="Close"
+            type="button"
+            onClick={() => {
+              if (modalView === 'properties') {
+                copyToClipboard('ALL', items.map((i) => `${i.label}: ${i.value}`).join('\n'));
+              } else {
+                const text = [
+                  `=== ${t.storageChecklistTitle} ===`,
+                  `Status: ${checkedCount}/6`,
+                  ...checklistRules.map((r) => `[${checkedRules[r.num] ? 'X' : ' '}] ${r.title}: ${r.desc}`),
+                ].join('\n');
+                copyToClipboard('CHECKLIST', text);
+              }
+            }}
+            className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#00646E] hover:bg-[#004F57] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            {copiedKey === 'ALL' || copiedKey === 'CHECKLIST' ? (
+              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            <span>{lang === 'ru' ? 'Скопировать все' : 'Copy all'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[38px] px-4 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            {lang === 'ru' ? 'Закрыть' : 'Close'}
           </button>
         </div>
-
-        {/* View Switcher Tabs */}
-        <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl mb-3 shrink-0">
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
           <button
             type="button"
             onClick={() => setModalView('properties')}
-            className={`py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
               modalView === 'properties'
-                ? 'bg-white dark:bg-slate-900 text-[#00646E] dark:text-[#00A3B5] shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                ? 'bg-white dark:bg-[#111827] text-[#00646E] dark:text-[#22C4D6] shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            <Sliders className="w-4 h-4 shrink-0" />
-            <span className="truncate">{t.cheatTabProperties}</span>
+            <Sliders className="w-4 h-4" aria-hidden="true" />
+            <span>{t.cheatTabProperties}</span>
           </button>
-
           <button
             type="button"
             onClick={() => setModalView('checklist')}
-            className={`py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
               modalView === 'checklist'
-                ? 'bg-white dark:bg-slate-900 text-[#00646E] dark:text-[#00A3B5] shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                ? 'bg-white dark:bg-[#111827] text-[#00646E] dark:text-[#22C4D6] shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span className="truncate">{t.cheatTabChecklist}</span>
-            <span
-              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full ${
-                checkedCount === 6
-                  ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                  : 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30'
-              }`}
-            >
-              {checkedCount}/6
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            <span>
+              {t.cheatTabChecklist} ({checkedCount}/6)
             </span>
           </button>
         </div>
 
-        {/* Content Area */}
-        <div className="flex-1 overflow-y-auto pr-1 min-h-0 space-y-3 mb-4">
-          {modalView === 'properties' ? (
-            /* Properties Cheat List */
-            items.map((item, idx) => {
-              const isCopied = copiedKey === item.label;
-              return (
-                <div
-                  key={idx}
-                  className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/60 flex items-center justify-between gap-3 hover:border-[#00646E]/30 transition-colors"
+        {modalView === 'properties' && activeTab === 'master_tags' && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-slate-600 dark:text-slate-400">
+              {lang === 'ru' ? 'Платформа:' : 'Platform:'}
+            </span>
+            {(['unified', 'comfort', 'professional'] as const).map((plat) => (
+              <button
+                key={plat}
+                type="button"
+                onClick={() => setTargetPlatform(plat)}
+                className={`min-h-[32px] px-2.5 py-1 rounded border text-xs font-medium cursor-pointer ${
+                  targetPlatform === plat
+                    ? 'border-[#00646E] bg-[#00646E] text-white'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {plat === 'unified' ? 'Unified' : plat === 'comfort' ? 'Comfort' : 'Professional'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {modalView === 'properties' ? (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
+            {items.map((item, idx) => (
+              <div key={idx} className="p-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    {item.label}
+                  </div>
+                  <div className="text-xs font-mono num-tabular font-semibold text-[#00646E] dark:text-[#22C4D6] mt-0.5 break-all">
+                    {item.value}
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                    {item.tip}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(`item-${idx}`, item.value)}
+                  aria-label={lang === 'ru' ? `Копировать ${item.label}` : `Copy ${item.label}`}
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0 cursor-pointer"
                 >
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{item.label}</div>
-                    <div className="text-base font-bold font-mono text-slate-900 dark:text-white truncate">{item.value}</div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">{item.tip}</div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(item.label, item.value)}
-                    className={`p-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                      isCopied
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 hover:bg-[#00646E] hover:text-white text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    {isCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                    <span>{isCopied ? t.copied : t.btnCopy}</span>
-                  </button>
-                </div>
-              );
-            })
-          ) : (
-            /* Siemens Storage Commissioning Checklist */
-            <div className="space-y-3">
-              {/* Checklist Subheader with progress & actions */}
-              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#00646E]/10 via-[#00A3B5]/10 to-transparent border border-[#00646E]/20">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="min-w-0">
-                    <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                      <HardDrive className="w-4 h-4 text-[#00A3B5] shrink-0" />
-                      <span>{t.storageChecklistTitle}</span>
-                    </h4>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                      {t.storageChecklistSubtitle}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleCheckAll}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                    >
-                      {t.storageChecklistBtnCheckAll}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleResetChecklist}
-                      className="p-1 px-2 rounded-lg text-[11px] font-medium text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors cursor-pointer flex items-center gap-1"
-                      title={t.storageChecklistBtnReset}
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>{t.storageChecklistBtnReset}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Progress indicator */}
-                <div className="mt-3 flex items-center gap-3">
-                  <div className="flex-1 bg-slate-200 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-[#00646E] to-emerald-500 transition-all duration-300 rounded-full"
-                      style={{ width: `${(checkedCount / 6) * 100}%` }}
-                    />
-                  </div>
-                  <span className="text-[11px] font-mono font-bold text-slate-700 dark:text-slate-300 shrink-0">
-                    {checkedCount} / 6
-                  </span>
-                </div>
+                  {copiedKey === `item-${idx}` ? (
+                    <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
               </div>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-600 dark:text-slate-400">{t.storageChecklistSubtitle}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCheckAll}
+                  className="text-xs font-medium text-[#00646E] dark:text-[#22C4D6] hover:underline cursor-pointer"
+                >
+                  {lang === 'ru' ? 'Отметить все' : 'Check all'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetChecklist}
+                  className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'ru' ? 'Сброс' : 'Reset'}</span>
+                </button>
+              </div>
+            </div>
 
-              {/* 6 Interactive Industrial Rules */}
+            <div className="space-y-2">
               {checklistRules.map((rule) => {
-                const isChecked = !!checkedRules[rule.num];
+                const isChecked = Boolean(checkedRules[rule.num]);
                 return (
-                  <div
+                  <label
                     key={rule.num}
-                    onClick={() => toggleRule(rule.num)}
-                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer select-none ${
+                    className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
                       isChecked
-                        ? 'border-emerald-500/50 bg-emerald-50/50 dark:bg-emerald-950/20 shadow-sm'
-                        : 'border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/60 hover:border-[#00A3B5]/40'
+                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
                     }`}
                   >
-                    <div className="flex items-start gap-3">
-                      <div
-                        className={`mt-0.5 shrink-0 transition-colors ${
-                          isChecked ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
-                        }`}
-                      >
-                        {isChecked ? (
-                          <CheckSquare className="w-5 h-5" />
-                        ) : (
-                          <Square className="w-5 h-5" />
-                        )}
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => toggleRule(rule.num)}
+                      className="mt-1 w-4 h-4 accent-[#00646E] shrink-0"
+                    />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {rule.title}
+                        </span>
+                        <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                          {rule.badge}
+                        </span>
                       </div>
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <h5
-                            className={`text-xs sm:text-sm font-bold leading-tight ${
-                              isChecked
-                                ? 'text-emerald-900 dark:text-emerald-200'
-                                : 'text-slate-900 dark:text-white'
-                            }`}
-                          >
-                            {rule.title}
-                          </h5>
-                          <span
-                            className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border shrink-0 ${
-                              isChecked
-                                ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-500/30'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
-                            }`}
-                          >
-                            {rule.badge}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                          {rule.desc}
-                        </p>
-                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {rule.desc}
+                      </p>
                     </div>
-                  </div>
+                  </label>
                 );
               })}
             </div>
-          )}
-        </div>
-
-        {/* Footer controls */}
-        <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800 shrink-0">
-          {modalView === 'properties' ? (
-            <button
-              type="button"
-              onClick={handleCopyAll}
-              className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#00646E] hover:bg-[#004D54] text-white flex items-center gap-2 shadow-md shadow-[#00646E]/20 transition-all active:scale-95 cursor-pointer"
-            >
-              <Copy className="w-4 h-4" />
-              <span>{t.cheatBtnCopyAll}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleCopyChecklist}
-              className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#00646E] hover:bg-[#004D54] text-white flex items-center gap-2 shadow-md shadow-[#00646E]/20 transition-all active:scale-95 cursor-pointer"
-            >
-              <Copy className="w-4 h-4" />
-              <span>{lang === 'ru' ? 'Скопировать памятку (SIOS)' : 'Copy SIOS Checklist'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            {t.btnClose}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 };
