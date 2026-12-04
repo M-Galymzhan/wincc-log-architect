@@ -27,6 +27,8 @@ import { Header } from './Header';
 import { NavigationTabs } from './NavigationTabs';
 import { SeoFaqSection, RouteFaqItem } from './SeoFaqSection';
 import { Toast } from './Toast';
+import { ConfirmModal } from './ConfirmModal';
+import { createDefaultProjectState } from '../lib/projectDefaults';
 
 const TabSkeleton = () => (
   <div className="workbench-panel p-6 animate-pulse motion-reduce:animate-none space-y-4">
@@ -115,6 +117,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
     setProTags,
     setProConfig,
     setMasterTags,
+    replaceProject,
     exportProjectJson,
     importProjectJson,
     toasts,
@@ -127,6 +130,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isCheatSheetOpen, setIsCheatSheetOpen] = useState(false);
   const [isPresetsOpen, setIsPresetsOpen] = useState(false);
+  const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
   // Sync document language attribute cleanly on route changes
   useEffect(() => {
@@ -348,6 +352,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
           );
         }}
         onImportJson={() => importProjectJson(lang, (msg, type) => addToast(msg, type))}
+        onResetProject={() => setIsResetConfirmOpen(true)}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={undo}
@@ -435,7 +440,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
       <footer className="border-t border-slate-200 dark:border-slate-800 py-5 px-4 text-xs text-slate-600 dark:text-slate-400 no-print">
         <div className="max-w-[1560px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
-            Siemens WinCC Log &amp; Storage Architect v3.0.0 |{' '}
+            Siemens WinCC Log &amp; Storage Architect v3.1.0 |{' '}
             {lang === 'ru'
               ? 'Независимый инженерный инструмент (не аффилирован с Siemens AG)'
               : 'Independent engineering tool (not affiliated with Siemens AG)'}
@@ -493,6 +498,27 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
           lang={lang}
         />
       )}
+
+      <ConfirmModal
+        isOpen={isResetConfirmOpen}
+        onClose={() => setIsResetConfirmOpen(false)}
+        title={lang === 'ru' ? 'Сбросить весь проект?' : 'Reset entire project?'}
+        message={
+          lang === 'ru'
+            ? 'Все вкладки (Unified, Comfort, Professional и Мастер-теги) вернутся к стартовым значениям. Действие можно отменить через Ctrl+Z.'
+            : 'All tabs (Unified, Comfort, Professional, and Master Tags) will return to defaults. You can restore your state via Ctrl+Z.'
+        }
+        confirmLabel={lang === 'ru' ? 'Сбросить проект' : 'Reset project'}
+        cancelLabel={lang === 'ru' ? 'Отмена' : 'Cancel'}
+        onConfirm={() => {
+          replaceProject(createDefaultProjectState(lang));
+          addToast(
+            lang === 'ru' ? 'Проект сброшен к стартовым настройкам' : 'Project reset to defaults',
+            'info',
+            undo
+          );
+        }}
+      />
 
       <Toast toasts={toasts} onDismiss={removeToast} />
     </div>

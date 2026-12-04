@@ -511,7 +511,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
             </span>
           </div>
           <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
-            wincc-log-architect.vercel.app (v3.0.0)
+            wincc-log-architect.vercel.app (v3.1.0)
           </span>
         </footer>
       </div>

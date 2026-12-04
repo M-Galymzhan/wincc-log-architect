@@ -3,7 +3,7 @@ import { ActiveTab, Language } from './types';
 import type { RouteFaqItem } from '../components/SeoFaqSection';
 
 export const SITE_URL = 'https://wincc-log-architect.vercel.app';
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.1.0';
 
 export interface RouteSeoConfig {
   tab: ActiveTab;

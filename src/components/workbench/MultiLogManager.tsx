@@ -1,8 +1,10 @@
 'use client';
 
 import React from 'react';
-import { Database, Bell, ShieldCheck, Plus, Trash2 } from 'lucide-react';
+import { Database, Bell, ShieldCheck, Plus, Trash2, RotateCcw, AlertTriangle } from 'lucide-react';
 import {
+  CalculatedComfortLogItem,
+  CalculatedLogItem,
   ComfortAlarmLogConfig,
   ComfortDataLogConfig,
   ComfortLogFormat,
@@ -11,12 +13,19 @@ import {
   UnifiedDataLogConfig,
   createId,
 } from '../../lib/types';
+import {
+  formatCompactSize,
+  isValidTiaAsciiName,
+} from '../../lib/calculator/sizingHelpers';
 import { NumericInput } from '../ui/NumericInput';
+import { SegmentDurationInput } from '../ui/SegmentDurationInput';
 
 interface UnifiedLogManagerProps {
   lang: Language;
   dataLogs: UnifiedDataLogConfig[];
   alarmLogs: UnifiedAlarmLogConfig[];
+  calculatedLogs?: CalculatedLogItem[];
+  alarmTagSummaryByLog?: Record<string, { tagCount: number; eventsPerDay: number }>;
   defaultRetentionDays: number;
   defaultSegmentHours: number;
   includeAudit: boolean;
@@ -24,6 +33,7 @@ interface UnifiedLogManagerProps {
   onChangeDataLogs: (next: UnifiedDataLogConfig[]) => void;
   onChangeAlarmLogs: (next: UnifiedAlarmLogConfig[]) => void;
   onChangeAudit: (include: boolean, entriesPerDay: number) => void;
+  onResetAllOverrides?: () => void;
 }
 
 export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
@@ -31,6 +41,8 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
     lang,
     dataLogs,
     alarmLogs,
+    calculatedLogs = [],
+    alarmTagSummaryByLog = {},
     defaultRetentionDays,
     defaultSegmentHours,
     includeAudit,
@@ -38,15 +50,20 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
     onChangeDataLogs,
     onChangeAlarmLogs,
     onChangeAudit,
+    onResetAllOverrides,
   }) => {
+    const calcById = new Map(calculatedLogs.map((l) => [l.id, l]));
+
+    const hasAnyOverride =
+      dataLogs.some((l) => l.retentionDays !== undefined || l.segmentHours !== undefined) ||
+      alarmLogs.some((l) => l.retentionDays !== undefined || l.segmentHours !== undefined);
+
     const addDataLog = () => {
       onChangeDataLogs([
         ...dataLogs,
         {
           id: createId('dl'),
           name: `DataLog_${dataLogs.length + 1}`,
-          retentionDays: defaultRetentionDays,
-          segmentHours: defaultSegmentHours,
           enabled: true,
         },
       ]);
@@ -58,9 +75,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
         {
           id: createId('al'),
           name: `AlarmLog_${alarmLogs.length + 1}`,
-          entriesPerDay: 250,
-          retentionDays: defaultRetentionDays,
-          segmentHours: defaultSegmentHours,
+          entriesPerDay: 100,
           enabled: true,
         },
       ]);
@@ -75,14 +90,29 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
               {lang === 'ru' ? 'Журналы данных, тревог и Audit Trail' : 'Data Logs, Alarm Logs & Audit Trail'}
             </h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {hasAnyOverride && onResetAllOverrides && (
+              <button
+                type="button"
+                onClick={onResetAllOverrides}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-[#00646E] dark:text-[#22C4D6] inline-flex items-center gap-1 cursor-pointer"
+                title={
+                  lang === 'ru'
+                    ? 'Сбросить индивидуальные сроки/сегменты всех логов к глобальным настройкам'
+                    : 'Reset all log overrides to inherit global retention and segment settings'
+                }
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'ru' ? 'Синхр. с глобальными' : 'Sync to global'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={addDataLog}
               className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'ru' ? 'Data Log' : 'Data Log'}</span>
+              <span>Data Log</span>
             </button>
             <button
               type="button"
@@ -90,7 +120,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
               className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{lang === 'ru' ? 'Alarm Log' : 'Alarm Log'}</span>
+              <span>Alarm Log</span>
             </button>
           </div>
         </div>
@@ -101,92 +131,142 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
             {lang === 'ru' ? 'Журналы тегов (Data Logs)' : 'Data Logs'} ({dataLogs.length})
           </h3>
           <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
-            {dataLogs.map((log) => (
-              <div
-                key={log.id}
-                className="p-3 grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.4fr)_110px_110px_auto] gap-2.5 items-end"
-              >
-                <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={log.enabled}
-                    onChange={(e) =>
-                      onChangeDataLogs(
-                        dataLogs.map((item) =>
-                          item.id === log.id ? { ...item, enabled: e.target.checked } : item
-                        )
-                      )
-                    }
-                    className="w-4 h-4 accent-[#00646E]"
-                  />
-                  <span className="sr-only">
-                    {lang === 'ru' ? `Включить ${log.name}` : `Enable ${log.name}`}
-                  </span>
-                </label>
+            {dataLogs.map((log) => {
+              const calc = calcById.get(log.id);
+              const nameValid = isValidTiaAsciiName(log.name);
+              const retInherited = log.retentionDays === undefined;
+              const segInherited = log.segmentHours === undefined;
 
-                <div className="flex flex-col gap-1 min-w-0">
-                  <label
-                    htmlFor={`udl-name-${log.id}`}
-                    className="text-[11px] text-slate-600 dark:text-slate-400"
-                  >
-                    {lang === 'ru' ? 'Имя журнала (TIA)' : 'Log name (TIA)'}
-                  </label>
-                  <input
-                    id={`udl-name-${log.id}`}
-                    type="text"
-                    value={log.name}
-                    onChange={(e) =>
-                      onChangeDataLogs(
-                        dataLogs.map((item) =>
-                          item.id === log.id ? { ...item, name: e.target.value } : item
+              return (
+                <div key={log.id} className="p-3 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_104px_156px_auto] gap-2.5 items-end">
+                    <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={log.enabled}
+                        onChange={(e) =>
+                          onChangeDataLogs(
+                            dataLogs.map((item) =>
+                              item.id === log.id ? { ...item, enabled: e.target.checked } : item
+                            )
+                          )
+                        }
+                        className="w-4 h-4 accent-[#00646E]"
+                      />
+                      <span className="sr-only">
+                        {lang === 'ru' ? `Включить ${log.name}` : `Enable ${log.name}`}
+                      </span>
+                    </label>
+
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <label
+                        htmlFor={`udl-name-${log.id}`}
+                        className="text-[11px] text-slate-600 dark:text-slate-400"
+                      >
+                        {lang === 'ru' ? 'Имя журнала (TIA)' : 'Log name (TIA)'}
+                      </label>
+                      <input
+                        id={`udl-name-${log.id}`}
+                        type="text"
+                        value={log.name}
+                        aria-invalid={!nameValid}
+                        onChange={(e) =>
+                          onChangeDataLogs(
+                            dataLogs.map((item) =>
+                              item.id === log.id ? { ...item, name: e.target.value } : item
+                            )
+                          )
+                        }
+                        className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono rounded-lg border bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100 ${
+                          nameValid
+                            ? 'border-slate-300 dark:border-slate-700'
+                            : 'border-amber-600 dark:border-amber-400'
+                        }`}
+                      />
+                    </div>
+
+                    <NumericInput
+                      compact
+                      label={
+                        retInherited
+                          ? lang === 'ru'
+                            ? 'Дней (глоб.)'
+                            : 'Days (glob.)'
+                          : lang === 'ru'
+                            ? 'Дней (свои)'
+                            : 'Days (own)'
+                      }
+                      value={log.retentionDays ?? defaultRetentionDays}
+                      min={1}
+                      integer
+                      onChange={(val) =>
+                        onChangeDataLogs(
+                          dataLogs.map((item) =>
+                            item.id === log.id ? { ...item, retentionDays: val } : item
+                          )
                         )
-                      )
-                    }
-                    className="w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
-                  />
+                      }
+                    />
+
+                    <SegmentDurationInput
+                      compact
+                      lang={lang}
+                      label={lang === 'ru' ? 'Сегмент' : 'Segment'}
+                      inherited={segInherited}
+                      hours={log.segmentHours ?? defaultSegmentHours}
+                      onChangeHours={(nextHours) =>
+                        onChangeDataLogs(
+                          dataLogs.map((item) =>
+                            item.id === log.id ? { ...item, segmentHours: nextHours } : item
+                          )
+                        )
+                      }
+                    />
+
+                    <button
+                      type="button"
+                      disabled={dataLogs.length <= 1}
+                      onClick={() => onChangeDataLogs(dataLogs.filter((item) => item.id !== log.id))}
+                      aria-label={lang === 'ru' ? `Удалить журнал ${log.name}` : `Delete log ${log.name}`}
+                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {/* Live calculated metrics strip + ASCII warning */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-[11px]">
+                    {calc && log.enabled ? (
+                      <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
+                        <span className="px-1.5 py-0.5 rounded bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] font-semibold">
+                          Max seg: {calc.sqliteSegmentMb} MB
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
+                          Max log: {formatCompactSize(calc.totalLogMb)}
+                        </span>
+                        <span className="text-slate-600 dark:text-slate-400">
+                          {calc.totalSegments} {lang === 'ru' ? 'сегм.' : 'segs'} · {calc.tagCount ?? 0}{' '}
+                          {lang === 'ru' ? 'тег.' : 'tags'}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {lang === 'ru' ? 'Журнал отключен' : 'Log disabled'}
+                      </span>
+                    )}
+
+                    {!nameValid && (
+                      <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300 font-medium">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        {lang === 'ru'
+                          ? 'Имя для TIA: только латиница, цифры и _ (без пробелов)'
+                          : 'TIA name must use Latin letters, digits, and _ only'}
+                      </span>
+                    )}
+                  </div>
                 </div>
-
-                <NumericInput
-                  compact
-                  label={lang === 'ru' ? 'Глубина (дн)' : 'Days'}
-                  value={log.retentionDays ?? defaultRetentionDays}
-                  min={1}
-                  integer
-                  onChange={(val) =>
-                    onChangeDataLogs(
-                      dataLogs.map((item) =>
-                        item.id === log.id ? { ...item, retentionDays: val } : item
-                      )
-                    )
-                  }
-                />
-
-                <NumericInput
-                  compact
-                  label={lang === 'ru' ? 'Сегмент (ч)' : 'Segment (h)'}
-                  value={log.segmentHours ?? defaultSegmentHours}
-                  min={1}
-                  integer
-                  onChange={(val) =>
-                    onChangeDataLogs(
-                      dataLogs.map((item) =>
-                        item.id === log.id ? { ...item, segmentHours: val } : item
-                      )
-                    )
-                  }
-                />
-
-                <button
-                  type="button"
-                  disabled={dataLogs.length <= 1}
-                  onClick={() => onChangeDataLogs(dataLogs.filter((item) => item.id !== log.id))}
-                  aria-label={lang === 'ru' ? `Удалить журнал ${log.name}` : `Delete log ${log.name}`}
-                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -200,132 +280,193 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
           </h3>
           {alarmLogs.length === 0 ? (
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              {lang === 'ru'
-                ? 'Журналы тревог не добавлены.'
-                : 'No alarm logs configured.'}
+              {lang === 'ru' ? 'Журналы тревог не добавлены.' : 'No alarm logs configured.'}
             </p>
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
-              {alarmLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="p-3 grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_110px_96px_96px_auto] gap-2.5 items-end"
-                >
-                  <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={log.enabled}
-                      onChange={(e) =>
-                        onChangeAlarmLogs(
-                          alarmLogs.map((item) =>
-                            item.id === log.id ? { ...item, enabled: e.target.checked } : item
-                          )
-                        )
-                      }
-                      className="w-4 h-4 accent-[#00646E]"
-                    />
-                    <span className="sr-only">
-                      {lang === 'ru' ? `Включить ${log.name}` : `Enable ${log.name}`}
-                    </span>
-                  </label>
+              {alarmLogs.map((log) => {
+                const calc = calcById.get(log.id);
+                const nameValid = isValidTiaAsciiName(log.name);
+                const retInherited = log.retentionDays === undefined;
+                const segInherited = log.segmentHours === undefined;
+                const linkedAlarms = alarmTagSummaryByLog[log.id] || { tagCount: 0, eventsPerDay: 0 };
 
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <label
-                      htmlFor={`ual-name-${log.id}`}
-                      className="text-[11px] text-slate-600 dark:text-slate-400"
-                    >
-                      {lang === 'ru' ? 'Имя журнала' : 'Alarm log name'}
-                    </label>
-                    <input
-                      id={`ual-name-${log.id}`}
-                      type="text"
-                      value={log.name}
-                      onChange={(e) =>
-                        onChangeAlarmLogs(
-                          alarmLogs.map((item) =>
-                            item.id === log.id ? { ...item, name: e.target.value } : item
+                return (
+                  <div key={log.id} className="p-3 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_96px_96px_156px_auto] gap-2.5 items-end">
+                      <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={log.enabled}
+                          onChange={(e) =>
+                            onChangeAlarmLogs(
+                              alarmLogs.map((item) =>
+                                item.id === log.id ? { ...item, enabled: e.target.checked } : item
+                              )
+                            )
+                          }
+                          className="w-4 h-4 accent-[#00646E]"
+                        />
+                        <span className="sr-only">
+                          {lang === 'ru' ? `Включить ${log.name}` : `Enable ${log.name}`}
+                        </span>
+                      </label>
+
+                      <div className="flex flex-col gap-1 min-w-0">
+                        <label
+                          htmlFor={`ual-name-${log.id}`}
+                          className="text-[11px] text-slate-600 dark:text-slate-400"
+                        >
+                          {lang === 'ru' ? 'Имя журнала' : 'Alarm log name'}
+                        </label>
+                        <input
+                          id={`ual-name-${log.id}`}
+                          type="text"
+                          value={log.name}
+                          aria-invalid={!nameValid}
+                          onChange={(e) =>
+                            onChangeAlarmLogs(
+                              alarmLogs.map((item) =>
+                                item.id === log.id ? { ...item, name: e.target.value } : item
+                              )
+                            )
+                          }
+                          className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono rounded-lg border bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100 ${
+                            nameValid
+                              ? 'border-slate-300 dark:border-slate-700'
+                              : 'border-amber-600 dark:border-amber-400'
+                          }`}
+                        />
+                      </div>
+
+                      <NumericInput
+                        compact
+                        label={lang === 'ru' ? 'База / сут' : 'Base / day'}
+                        value={log.entriesPerDay}
+                        min={0}
+                        integer
+                        onChange={(val) =>
+                          onChangeAlarmLogs(
+                            alarmLogs.map((item) =>
+                              item.id === log.id ? { ...item, entriesPerDay: val } : item
+                            )
                           )
-                        )
-                      }
-                      className="w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
-                    />
+                        }
+                      />
+
+                      <NumericInput
+                        compact
+                        label={
+                          retInherited
+                            ? lang === 'ru'
+                              ? 'Дней (глоб.)'
+                              : 'Days (glob.)'
+                            : lang === 'ru'
+                              ? 'Дней (свои)'
+                              : 'Days (own)'
+                        }
+                        value={log.retentionDays ?? defaultRetentionDays}
+                        min={1}
+                        integer
+                        onChange={(val) =>
+                          onChangeAlarmLogs(
+                            alarmLogs.map((item) =>
+                              item.id === log.id ? { ...item, retentionDays: val } : item
+                            )
+                          )
+                        }
+                      />
+
+                      <SegmentDurationInput
+                        compact
+                        lang={lang}
+                        label={lang === 'ru' ? 'Сегмент' : 'Segment'}
+                        inherited={segInherited}
+                        hours={log.segmentHours ?? defaultSegmentHours}
+                        onChangeHours={(nextHours) =>
+                          onChangeAlarmLogs(
+                            alarmLogs.map((item) =>
+                              item.id === log.id ? { ...item, segmentHours: nextHours } : item
+                            )
+                          )
+                        }
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => onChangeAlarmLogs(alarmLogs.filter((item) => item.id !== log.id))}
+                        aria-label={lang === 'ru' ? `Удалить журнал ${log.name}` : `Delete log ${log.name}`}
+                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-[11px]">
+                      {calc && log.enabled ? (
+                        <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-semibold">
+                            Max seg: {calc.sqliteSegmentMb} MB
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
+                            Max log: {formatCompactSize(calc.totalLogMb)}
+                          </span>
+                          <span className="text-slate-600 dark:text-slate-400 font-sans">
+                            {linkedAlarms.eventsPerDay > 0
+                              ? lang === 'ru'
+                                ? `Итого: ${log.entriesPerDay} база + ${Math.round(linkedAlarms.eventsPerDay)} из таблицы тревог = ${calc.entriesPerDay} соб./сут`
+                                : `Total: ${log.entriesPerDay} base + ${Math.round(linkedAlarms.eventsPerDay)} from alarm table = ${calc.entriesPerDay} ev/d`
+                              : lang === 'ru'
+                                ? `${calc.entriesPerDay} соб./сут · ${calc.totalSegments} сегм.`
+                                : `${calc.entriesPerDay} ev/d · ${calc.totalSegments} segs`}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {lang === 'ru' ? 'Журнал отключен' : 'Log disabled'}
+                        </span>
+                      )}
+
+                      {!nameValid && (
+                        <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300 font-medium">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          {lang === 'ru'
+                            ? 'Только латиница, цифры и _'
+                            : 'Latin letters, digits, and _ only'}
+                        </span>
+                      )}
+                    </div>
                   </div>
-
-                  <NumericInput
-                    compact
-                    label={lang === 'ru' ? 'Соб./сутки' : 'Events/day'}
-                    value={log.entriesPerDay}
-                    min={0}
-                    integer
-                    onChange={(val) =>
-                      onChangeAlarmLogs(
-                        alarmLogs.map((item) =>
-                          item.id === log.id ? { ...item, entriesPerDay: val } : item
-                        )
-                      )
-                    }
-                  />
-
-                  <NumericInput
-                    compact
-                    label={lang === 'ru' ? 'Дней' : 'Days'}
-                    value={log.retentionDays ?? defaultRetentionDays}
-                    min={1}
-                    integer
-                    onChange={(val) =>
-                      onChangeAlarmLogs(
-                        alarmLogs.map((item) =>
-                          item.id === log.id ? { ...item, retentionDays: val } : item
-                        )
-                      )
-                    }
-                  />
-
-                  <NumericInput
-                    compact
-                    label={lang === 'ru' ? 'Сегм. (ч)' : 'Seg (h)'}
-                    value={log.segmentHours ?? defaultSegmentHours}
-                    min={1}
-                    integer
-                    onChange={(val) =>
-                      onChangeAlarmLogs(
-                        alarmLogs.map((item) =>
-                          item.id === log.id ? { ...item, segmentHours: val } : item
-                        )
-                      )
-                    }
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => onChangeAlarmLogs(alarmLogs.filter((item) => item.id !== log.id))}
-                    aria-label={lang === 'ru' ? `Удалить журнал ${log.name}` : `Delete log ${log.name}`}
-                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
 
         {/* Audit Trail */}
         <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeAudit}
-              onChange={(e) => onChangeAudit(e.target.checked, auditEntriesPerDay)}
-              className="w-4 h-4 accent-[#00646E]"
-            />
-            <ShieldCheck className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
-            <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-              {lang === 'ru'
-                ? 'Включить Audit Trail (GMP / 21 CFR Part 11)'
-                : 'Enable Audit Trail (GMP / 21 CFR Part 11)'}
-            </span>
-          </label>
+          <div className="space-y-1">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeAudit}
+                onChange={(e) => onChangeAudit(e.target.checked, auditEntriesPerDay)}
+                className="w-4 h-4 accent-[#00646E]"
+              />
+              <ShieldCheck className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
+              <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                {lang === 'ru'
+                  ? 'Включить Audit Trail (GMP / 21 CFR Part 11)'
+                  : 'Enable Audit Trail (GMP / 21 CFR Part 11)'}
+              </span>
+            </label>
+            {includeAudit && calcById.get('audit_trail') && (
+              <div className="pl-6 text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
+                Max seg: {calcById.get('audit_trail')!.sqliteSegmentMb} MB · Max log:{' '}
+                {formatCompactSize(calcById.get('audit_trail')!.totalLogMb)}
+              </div>
+            )}
+          </div>
           {includeAudit && (
             <div className="w-full sm:w-44">
               <NumericInput
@@ -351,6 +492,8 @@ interface ComfortLogManagerProps {
   lang: Language;
   dataLogs: ComfortDataLogConfig[];
   alarmLogs: ComfortAlarmLogConfig[];
+  calculatedLogs?: CalculatedComfortLogItem[];
+  alarmTagSummaryByLog?: Record<string, { tagCount: number; eventsPerDay: number }>;
   defaultRetentionDays: number;
   defaultRecordsPerLog: number;
   defaultFormat: ComfortLogFormat;
@@ -361,6 +504,7 @@ interface ComfortLogManagerProps {
   onChangeDataLogs: (next: ComfortDataLogConfig[]) => void;
   onChangeAlarmLogs: (next: ComfortAlarmLogConfig[]) => void;
   onChangeAudit: (include: boolean, entriesPerDay: number) => void;
+  onResetAllOverrides?: () => void;
 }
 
 export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
@@ -368,6 +512,8 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
     lang,
     dataLogs,
     alarmLogs,
+    calculatedLogs = [],
+    alarmTagSummaryByLog = {},
     defaultRetentionDays,
     defaultRecordsPerLog,
     defaultFormat,
@@ -378,7 +524,13 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
     onChangeDataLogs,
     onChangeAlarmLogs,
     onChangeAudit,
+    onResetAllOverrides,
   }) => {
+    const calcById = new Map(calculatedLogs.map((l) => [l.id, l]));
+    const hasAnyOverride =
+      dataLogs.some((l) => l.retentionDays !== undefined || l.logMethod !== undefined) ||
+      alarmLogs.some((l) => l.retentionDays !== undefined);
+
     const addDataLog = () => {
       onChangeDataLogs([
         ...dataLogs,
@@ -386,9 +538,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
           id: createId('cdl'),
           name: `Data_log_${dataLogs.length + 1}`,
           recordsPerLog: defaultRecordsPerLog,
-          logMethod: defaultMethod,
           format: defaultFormat,
-          retentionDays: defaultRetentionDays,
           enabled: true,
         },
       ]);
@@ -400,11 +550,9 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
         {
           id: createId('cal'),
           name: `Alarm_log_${alarmLogs.length + 1}`,
-          entriesPerDay: 200,
+          entriesPerDay: 100,
           recordsPerLog: Math.min(10000, maxModelRecords),
-          logMethod: defaultMethod,
           format: defaultFormat,
-          retentionDays: defaultRetentionDays,
           enabled: true,
         },
       ]);
@@ -419,7 +567,17 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
               {lang === 'ru' ? 'Файлы журналов (Data / Alarm / Audit)' : 'Log Files (Data / Alarm / Audit)'}
             </h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {hasAnyOverride && onResetAllOverrides && (
+              <button
+                type="button"
+                onClick={onResetAllOverrides}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-[#00646E] dark:text-[#22C4D6] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'ru' ? 'Синхр. с глобальными' : 'Sync to global'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={addDataLog}
@@ -444,124 +602,169 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
             {lang === 'ru' ? 'Журналы данных (Data Logs)' : 'Data Logs'} ({dataLogs.length})
           </h3>
           <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
-            {dataLogs.map((log) => (
-              <div
-                key={log.id}
-                className="p-3 grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_120px_100px_110px_auto] gap-2.5 items-end"
-              >
-                <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={log.enabled}
-                    onChange={(e) =>
-                      onChangeDataLogs(
-                        dataLogs.map((item) =>
-                          item.id === log.id ? { ...item, enabled: e.target.checked } : item
-                        )
-                      )
-                    }
-                    className="w-4 h-4 accent-[#00646E]"
-                  />
-                  <span className="sr-only">
-                    {lang === 'ru' ? `Включить ${log.name}` : `Enable ${log.name}`}
-                  </span>
-                </label>
+            {dataLogs.map((log) => {
+              const calc = calcById.get(log.id);
+              const nameValid = isValidTiaAsciiName(log.name);
 
-                <div className="flex flex-col gap-1 min-w-0">
-                  <label
-                    htmlFor={`cdl-name-${log.id}`}
-                    className="text-[11px] text-slate-600 dark:text-slate-400"
-                  >
-                    {lang === 'ru' ? 'Имя файла' : 'Log name'}
-                  </label>
-                  <input
-                    id={`cdl-name-${log.id}`}
-                    type="text"
-                    value={log.name}
-                    onChange={(e) =>
-                      onChangeDataLogs(
-                        dataLogs.map((item) =>
-                          item.id === log.id ? { ...item, name: e.target.value } : item
+              return (
+                <div key={log.id} className="p-3 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_120px_100px_110px_auto] gap-2.5 items-end">
+                    <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={log.enabled}
+                        onChange={(e) =>
+                          onChangeDataLogs(
+                            dataLogs.map((item) =>
+                              item.id === log.id ? { ...item, enabled: e.target.checked } : item
+                            )
+                          )
+                        }
+                        className="w-4 h-4 accent-[#00646E]"
+                      />
+                      <span className="sr-only">
+                        {lang === 'ru' ? `Включить ${log.name}` : `Enable ${log.name}`}
+                      </span>
+                    </label>
+
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <label
+                        htmlFor={`cdl-name-${log.id}`}
+                        className="text-[11px] text-slate-600 dark:text-slate-400"
+                      >
+                        {lang === 'ru' ? 'Имя файла' : 'Log name'}
+                      </label>
+                      <input
+                        id={`cdl-name-${log.id}`}
+                        type="text"
+                        value={log.name}
+                        aria-invalid={!nameValid}
+                        onChange={(e) =>
+                          onChangeDataLogs(
+                            dataLogs.map((item) =>
+                              item.id === log.id ? { ...item, name: e.target.value } : item
+                            )
+                          )
+                        }
+                        className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono rounded-lg border bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100 ${
+                          nameValid
+                            ? 'border-slate-300 dark:border-slate-700'
+                            : 'border-amber-600 dark:border-amber-400'
+                        }`}
+                      />
+                    </div>
+
+                    <NumericInput
+                      compact
+                      label={lang === 'ru' ? 'Зап./файл' : 'Recs/file'}
+                      value={log.recordsPerLog}
+                      min={100}
+                      max={maxModelRecords}
+                      softMaxWarning={
+                        lang === 'ru'
+                          ? `Лимит: ${maxModelRecords.toLocaleString('ru-RU')}`
+                          : `Limit: ${maxModelRecords.toLocaleString('en-US')}`
+                      }
+                      integer
+                      onChange={(val) =>
+                        onChangeDataLogs(
+                          dataLogs.map((item) =>
+                            item.id === log.id ? { ...item, recordsPerLog: val } : item
+                          )
                         )
-                      )
-                    }
-                    className="w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
-                  />
+                      }
+                    />
+
+                    <NumericInput
+                      compact
+                      label={
+                        log.retentionDays === undefined
+                          ? lang === 'ru'
+                            ? 'Дней (глоб.)'
+                            : 'Days (glob.)'
+                          : lang === 'ru'
+                            ? 'Дней (свои)'
+                            : 'Days (own)'
+                      }
+                      value={log.retentionDays ?? defaultRetentionDays}
+                      min={1}
+                      integer
+                      onChange={(val) =>
+                        onChangeDataLogs(
+                          dataLogs.map((item) =>
+                            item.id === log.id ? { ...item, retentionDays: val } : item
+                          )
+                        )
+                      }
+                    />
+
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={`cdl-method-${log.id}`}
+                        className="text-[11px] text-slate-600 dark:text-slate-400"
+                      >
+                        {lang === 'ru' ? 'Метод' : 'Method'}
+                      </label>
+                      <select
+                        id={`cdl-method-${log.id}`}
+                        value={log.logMethod || defaultMethod}
+                        onChange={(e) =>
+                          onChangeDataLogs(
+                            dataLogs.map((item) =>
+                              item.id === log.id
+                                ? { ...item, logMethod: e.target.value as 'circular' | 'segmented' }
+                                : item
+                            )
+                          )
+                        }
+                        className="w-full min-h-[34px] px-2 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
+                      >
+                        <option value="segmented">{lang === 'ru' ? 'Сегмент.' : 'Segmented'}</option>
+                        <option value="circular">{lang === 'ru' ? 'Кольц.' : 'Circular'}</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={dataLogs.length <= 1}
+                      onClick={() => onChangeDataLogs(dataLogs.filter((item) => item.id !== log.id))}
+                      aria-label={lang === 'ru' ? `Удалить журнал ${log.name}` : `Delete log ${log.name}`}
+                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-[11px]">
+                    {calc && log.enabled ? (
+                      <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-semibold">
+                          {calc.recommendedLogFiles} {lang === 'ru' ? 'файл.' : 'files'}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
+                          {formatCompactSize(calc.totalLogMb)}
+                        </span>
+                        <span className="text-slate-600 dark:text-slate-400">
+                          {calc.fileSizeMb.toFixed(1)} MB/{lang === 'ru' ? 'файл' : 'file'} ·{' '}
+                          {calc.actualRetentionDays.toFixed(1)} {lang === 'ru' ? 'дн' : 'd'}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {lang === 'ru' ? 'Журнал отключен' : 'Log disabled'}
+                      </span>
+                    )}
+
+                    {!nameValid && (
+                      <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300 font-medium">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        {lang === 'ru' ? 'Только латиница, цифры и _' : 'Latin letters, digits, and _ only'}
+                      </span>
+                    )}
+                  </div>
                 </div>
-
-                <NumericInput
-                  compact
-                  label={lang === 'ru' ? 'Зап./файл' : 'Recs/file'}
-                  value={log.recordsPerLog}
-                  min={100}
-                  max={maxModelRecords}
-                  softMaxWarning={
-                    lang === 'ru'
-                      ? `Лимит модели: ${maxModelRecords.toLocaleString('ru-RU')}`
-                      : `Model limit: ${maxModelRecords.toLocaleString('en-US')}`
-                  }
-                  integer
-                  onChange={(val) =>
-                    onChangeDataLogs(
-                      dataLogs.map((item) =>
-                        item.id === log.id ? { ...item, recordsPerLog: val } : item
-                      )
-                    )
-                  }
-                />
-
-                <NumericInput
-                  compact
-                  label={lang === 'ru' ? 'Дней' : 'Days'}
-                  value={log.retentionDays ?? defaultRetentionDays}
-                  min={1}
-                  integer
-                  onChange={(val) =>
-                    onChangeDataLogs(
-                      dataLogs.map((item) =>
-                        item.id === log.id ? { ...item, retentionDays: val } : item
-                      )
-                    )
-                  }
-                />
-
-                <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor={`cdl-method-${log.id}`}
-                    className="text-[11px] text-slate-600 dark:text-slate-400"
-                  >
-                    {lang === 'ru' ? 'Метод' : 'Method'}
-                  </label>
-                  <select
-                    id={`cdl-method-${log.id}`}
-                    value={log.logMethod || defaultMethod}
-                    onChange={(e) =>
-                      onChangeDataLogs(
-                        dataLogs.map((item) =>
-                          item.id === log.id
-                            ? { ...item, logMethod: e.target.value as 'circular' | 'segmented' }
-                            : item
-                        )
-                      )
-                    }
-                    className="w-full min-h-[34px] px-2 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
-                  >
-                    <option value="segmented">{lang === 'ru' ? 'Сегмент.' : 'Segmented'}</option>
-                    <option value="circular">{lang === 'ru' ? 'Кольц.' : 'Circular'}</option>
-                  </select>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={dataLogs.length <= 1}
-                  onClick={() => onChangeDataLogs(dataLogs.filter((item) => item.id !== log.id))}
-                  aria-label={lang === 'ru' ? `Удалить журнал ${log.name}` : `Delete log ${log.name}`}
-                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -574,124 +777,181 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
               </span>
             </h3>
             <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
-              {alarmLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="p-3 grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_105px_110px_96px_auto] gap-2.5 items-end"
-                >
-                  <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={log.enabled}
-                      onChange={(e) =>
-                        onChangeAlarmLogs(
-                          alarmLogs.map((item) =>
-                            item.id === log.id ? { ...item, enabled: e.target.checked } : item
-                          )
-                        )
-                      }
-                      className="w-4 h-4 accent-[#00646E]"
-                    />
-                    <span className="sr-only">
-                      {lang === 'ru' ? `Включить ${log.name}` : `Enable ${log.name}`}
-                    </span>
-                  </label>
+              {alarmLogs.map((log) => {
+                const calc = calcById.get(log.id);
+                const nameValid = isValidTiaAsciiName(log.name);
+                const linkedAlarms = alarmTagSummaryByLog[log.id] || { tagCount: 0, eventsPerDay: 0 };
 
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <label
-                      htmlFor={`cal-name-${log.id}`}
-                      className="text-[11px] text-slate-600 dark:text-slate-400"
-                    >
-                      {lang === 'ru' ? 'Имя файла' : 'Alarm log name'}
-                    </label>
-                    <input
-                      id={`cal-name-${log.id}`}
-                      type="text"
-                      value={log.name}
-                      onChange={(e) =>
-                        onChangeAlarmLogs(
-                          alarmLogs.map((item) =>
-                            item.id === log.id ? { ...item, name: e.target.value } : item
+                return (
+                  <div key={log.id} className="p-3 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_105px_110px_96px_auto] gap-2.5 items-end">
+                      <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={log.enabled}
+                          onChange={(e) =>
+                            onChangeAlarmLogs(
+                              alarmLogs.map((item) =>
+                                item.id === log.id ? { ...item, enabled: e.target.checked } : item
+                              )
+                            )
+                          }
+                          className="w-4 h-4 accent-[#00646E]"
+                        />
+                        <span className="sr-only">
+                          {lang === 'ru' ? `Включить ${log.name}` : `Enable ${log.name}`}
+                        </span>
+                      </label>
+
+                      <div className="flex flex-col gap-1 min-w-0">
+                        <label
+                          htmlFor={`cal-name-${log.id}`}
+                          className="text-[11px] text-slate-600 dark:text-slate-400"
+                        >
+                          {lang === 'ru' ? 'Имя файла' : 'Alarm log name'}
+                        </label>
+                        <input
+                          id={`cal-name-${log.id}`}
+                          type="text"
+                          value={log.name}
+                          aria-invalid={!nameValid}
+                          onChange={(e) =>
+                            onChangeAlarmLogs(
+                              alarmLogs.map((item) =>
+                                item.id === log.id ? { ...item, name: e.target.value } : item
+                              )
+                            )
+                          }
+                          className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono rounded-lg border bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100 ${
+                            nameValid
+                              ? 'border-slate-300 dark:border-slate-700'
+                              : 'border-amber-600 dark:border-amber-400'
+                          }`}
+                        />
+                      </div>
+
+                      <NumericInput
+                        compact
+                        label={lang === 'ru' ? 'База / сут' : 'Base / day'}
+                        value={log.entriesPerDay}
+                        min={0}
+                        integer
+                        onChange={(val) =>
+                          onChangeAlarmLogs(
+                            alarmLogs.map((item) =>
+                              item.id === log.id ? { ...item, entriesPerDay: val } : item
+                            )
                           )
-                        )
-                      }
-                      className="w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
-                    />
+                        }
+                      />
+
+                      <NumericInput
+                        compact
+                        label={lang === 'ru' ? 'Зап./файл' : 'Recs/file'}
+                        value={log.recordsPerLog}
+                        min={100}
+                        max={maxModelRecords}
+                        integer
+                        onChange={(val) =>
+                          onChangeAlarmLogs(
+                            alarmLogs.map((item) =>
+                              item.id === log.id ? { ...item, recordsPerLog: val } : item
+                            )
+                          )
+                        }
+                      />
+
+                      <NumericInput
+                        compact
+                        label={
+                          log.retentionDays === undefined
+                            ? lang === 'ru'
+                              ? 'Дней (глоб.)'
+                              : 'Days (glob.)'
+                            : lang === 'ru'
+                              ? 'Дней (свои)'
+                              : 'Days (own)'
+                        }
+                        value={log.retentionDays ?? defaultRetentionDays}
+                        min={1}
+                        integer
+                        onChange={(val) =>
+                          onChangeAlarmLogs(
+                            alarmLogs.map((item) =>
+                              item.id === log.id ? { ...item, retentionDays: val } : item
+                            )
+                          )
+                        }
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => onChangeAlarmLogs(alarmLogs.filter((item) => item.id !== log.id))}
+                        aria-label={lang === 'ru' ? `Удалить журнал ${log.name}` : `Delete log ${log.name}`}
+                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-[11px]">
+                      {calc && log.enabled ? (
+                        <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-semibold">
+                            {calc.recommendedLogFiles} {lang === 'ru' ? 'файл.' : 'files'}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
+                            {formatCompactSize(calc.totalLogMb)}
+                          </span>
+                          <span className="font-sans text-slate-600 dark:text-slate-400">
+                            {linkedAlarms.eventsPerDay > 0
+                              ? lang === 'ru'
+                                ? `${log.entriesPerDay} база + ${Math.round(linkedAlarms.eventsPerDay)} из таблицы = ${calc.entriesPerDay} соб./сут`
+                                : `${log.entriesPerDay} base + ${Math.round(linkedAlarms.eventsPerDay)} from table = ${calc.entriesPerDay} ev/d`
+                              : `${calc.entriesPerDay} ${lang === 'ru' ? 'соб./сут' : 'ev/d'}`}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {lang === 'ru' ? 'Журнал отключен' : 'Log disabled'}
+                        </span>
+                      )}
+
+                      {!nameValid && (
+                        <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300 font-medium">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          {lang === 'ru' ? 'Только латиница, цифры и _' : 'Latin letters, digits, and _ only'}
+                        </span>
+                      )}
+                    </div>
                   </div>
-
-                  <NumericInput
-                    compact
-                    label={lang === 'ru' ? 'Соб./сут' : 'Ev./day'}
-                    value={log.entriesPerDay}
-                    min={0}
-                    integer
-                    onChange={(val) =>
-                      onChangeAlarmLogs(
-                        alarmLogs.map((item) =>
-                          item.id === log.id ? { ...item, entriesPerDay: val } : item
-                        )
-                      )
-                    }
-                  />
-
-                  <NumericInput
-                    compact
-                    label={lang === 'ru' ? 'Зап./файл' : 'Recs/file'}
-                    value={log.recordsPerLog}
-                    min={100}
-                    max={maxModelRecords}
-                    integer
-                    onChange={(val) =>
-                      onChangeAlarmLogs(
-                        alarmLogs.map((item) =>
-                          item.id === log.id ? { ...item, recordsPerLog: val } : item
-                        )
-                      )
-                    }
-                  />
-
-                  <NumericInput
-                    compact
-                    label={lang === 'ru' ? 'Дней' : 'Days'}
-                    value={log.retentionDays ?? defaultRetentionDays}
-                    min={1}
-                    integer
-                    onChange={(val) =>
-                      onChangeAlarmLogs(
-                        alarmLogs.map((item) =>
-                          item.id === log.id ? { ...item, retentionDays: val } : item
-                        )
-                      )
-                    }
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => onChangeAlarmLogs(alarmLogs.filter((item) => item.id !== log.id))}
-                    aria-label={lang === 'ru' ? `Удалить журнал ${log.name}` : `Delete log ${log.name}`}
-                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
 
         <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeAudit}
-              onChange={(e) => onChangeAudit(e.target.checked, auditEntriesPerDay)}
-              className="w-4 h-4 accent-[#00646E]"
-            />
-            <ShieldCheck className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
-            <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-              {lang === 'ru' ? 'Включить Audit Trail (SIMATIC Audit)' : 'Enable Audit Trail (SIMATIC Audit)'}
-            </span>
-          </label>
+          <div className="space-y-1">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeAudit}
+                onChange={(e) => onChangeAudit(e.target.checked, auditEntriesPerDay)}
+                className="w-4 h-4 accent-[#00646E]"
+              />
+              <ShieldCheck className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
+              <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                {lang === 'ru' ? 'Включить Audit Trail (SIMATIC Audit)' : 'Enable Audit Trail (SIMATIC Audit)'}
+              </span>
+            </label>
+            {includeAudit && calcById.get('audit_trail') && (
+              <div className="pl-6 text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
+                {calcById.get('audit_trail')!.recommendedLogFiles} {lang === 'ru' ? 'файл.' : 'files'} ·{' '}
+                {formatCompactSize(calcById.get('audit_trail')!.totalLogMb)}
+              </div>
+            )}
+          </div>
           {includeAudit && (
             <div className="w-full sm:w-44">
               <NumericInput

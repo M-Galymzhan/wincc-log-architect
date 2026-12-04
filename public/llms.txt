@@ -1,4 +1,4 @@
-# Siemens WinCC Log & Storage Architect (v3.0.0)
+# Siemens WinCC Log & Storage Architect (v3.1.0)
 > Engineering archive sizing, Flash endurance (TBW) modeling, Master Logging Tags editor, and TIA Portal (V14-V21+) / WinCC V7-V8 export workbench for Siemens WinCC Unified (SQLite WAL & MS SQL Server), Comfort/RT Advanced (RDB/CSV), and WinCC Professional (MS SQL Server).
 
 ## Core Capabilities

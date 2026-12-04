@@ -4,9 +4,21 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Download, ChevronDown, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { Language } from '../lib/types';
 import { translations } from '../lib/i18n';
+import type { TiaXlsxExportOptions } from '../lib/tiaExporter';
+
+const CONN_STORAGE_KEY = 'wincc_tia_export_connection';
+
+function readSavedConnection(): string {
+  if (typeof window === 'undefined') return 'HMI_Connection_1';
+  try {
+    return window.localStorage.getItem(CONN_STORAGE_KEY) || 'HMI_Connection_1';
+  } catch {
+    return 'HMI_Connection_1';
+  }
+}
 
 interface ExportTiaDropdownProps {
-  onExportXlsx: () => void | Promise<void>;
+  onExportXlsx: (options?: TiaXlsxExportOptions) => void | Promise<void>;
   onExportCsv: () => void;
   lang: Language;
   themeColor?: 'emerald' | 'amber' | 'cyan' | 'blue';
@@ -28,6 +40,8 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
+  const [connectionName, setConnectionName] = useState<string>(readSavedConnection);
+  const [expandCount, setExpandCount] = useState<boolean>(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const t = translations[lang];
 
@@ -68,7 +82,10 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
     setIsOpen(false);
     setIsBusy(true);
     try {
-      await onExportXlsx();
+      await onExportXlsx({
+        connectionName: connectionName.trim() || 'HMI_Connection_1',
+        expandCount,
+      });
     } finally {
       setIsBusy(false);
     }
@@ -103,15 +120,56 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
           aria-label={t.exportTiaDropdownTitle}
           className={`absolute ${
             align === 'left' ? 'left-0' : 'right-0'
-          } mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-lg bg-white dark:bg-[#111827] shadow-xl border border-slate-200 dark:border-slate-700 p-1.5 z-50`}
+          } mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-white dark:bg-[#111827] shadow-xl border border-slate-200 dark:border-slate-700 p-2 z-50 space-y-2`}
         >
-          <div className="px-2.5 py-1.5 border-b border-slate-200 dark:border-slate-800">
+          <div className="px-2 py-1 border-b border-slate-200 dark:border-slate-800">
             <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
               {t.exportTiaDropdownTitle}
             </span>
           </div>
 
-          <div className="pt-1 space-y-1">
+          {/* XLSX Export Settings */}
+          <div className="px-2 py-2 rounded-md bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="tia-export-connection"
+                className="text-[11px] font-medium text-slate-700 dark:text-slate-300"
+              >
+                {lang === 'ru' ? 'Подключение (Connection)' : 'PLC Connection'}
+              </label>
+              <input
+                id="tia-export-connection"
+                type="text"
+                value={connectionName}
+                onChange={(e) => {
+                  setConnectionName(e.target.value);
+                  try {
+                    window.localStorage.setItem(CONN_STORAGE_KEY, e.target.value);
+                  } catch {
+                    // Ignore storage error
+                  }
+                }}
+                placeholder="HMI_Connection_1"
+                className="w-full min-h-[32px] px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <label className="flex items-start gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={expandCount}
+                onChange={(e) => setExpandCount(e.target.checked)}
+                className="mt-0.5 w-3.5 h-3.5 accent-[#00646E] shrink-0"
+              />
+              <span>
+                {lang === 'ru'
+                  ? 'Развернуть Кол-во (xN) в отдельные строки тегов (Tag_1..Tag_N)'
+                  : 'Expand Qty (xN) into individual tag rows (Tag_1..Tag_N)'}
+              </span>
+            </label>
+          </div>
+
+          <div className="space-y-1">
             <button
               type="button"
               role="menuitem"

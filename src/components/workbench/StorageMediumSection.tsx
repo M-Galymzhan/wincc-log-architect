@@ -9,6 +9,7 @@ import {
   getSiemensArticle,
   normalizeStorageMedium,
 } from '../../lib/calculator/mlfbCatalog';
+import { getStorageMountPath } from '../../lib/calculator/sizingHelpers';
 import { NumericInput } from '../ui/NumericInput';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 
@@ -17,6 +18,7 @@ interface StorageMediumSectionProps {
   platform: 'unified' | 'comfort';
   isPcRt: boolean;
   isBasicPanel?: boolean;
+  isMssql?: boolean;
   storageMedium: StorageMediumKey;
   storageSizeGb: number;
   nandClass: NandClass;
@@ -39,6 +41,7 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
     platform,
     isPcRt,
     isBasicPanel = false,
+    isMssql = false,
     storageMedium,
     storageSizeGb,
     nandClass,
@@ -49,6 +52,7 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
     const { copiedId, copyText } = useCopyFeedback();
     const normalized = normalizeStorageMedium(storageMedium);
     const currentArticle = getSiemensArticle(normalized);
+    const mountPath = getStorageMountPath(platform, normalized, isPcRt, isMssql);
 
     const availableKeys: StorageMediumKey[] = isPcRt
       ? ['ssd_custom']
@@ -229,6 +233,24 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
                 {getArticleRecommendation(currentArticle, lang)}
               </span>
             </p>
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+              <span className="text-slate-600 dark:text-slate-400">
+                {lang === 'ru' ? 'Путь в TIA Portal:' : 'TIA Portal path:'}
+              </span>
+              <button
+                type="button"
+                onClick={() => copyText(mountPath, 'mount-path')}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-slate-900 dark:text-slate-100 hover:border-[#00646E] cursor-pointer"
+                title={lang === 'ru' ? 'Копировать путь' : 'Copy mount path'}
+              >
+                <span>{mountPath}</span>
+                {copiedId === 'mount-path' ? (
+                  <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
 
           {currentArticle.verifiedSiemensMlfb && (

@@ -33,9 +33,26 @@ import {
   generateTiaPortalAlarmXlsx,
   downloadFile,
   downloadXlsxFile,
+  TiaXlsxExportOptions,
 } from '../../lib/tiaExporter';
+import {
+  estimateMaxRetentionDays,
+  estimateProTagRowMetrics,
+  formatCompactSize,
+} from '../../lib/calculator/sizingHelpers';
 import { convertToProfessionalTags, ParsedTagItem } from '../../lib/tagImporter';
-import { Plus, Trash2, Database, Server, Bell, ShieldCheck, Upload, Layers } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+  Database,
+  Server,
+  Bell,
+  ShieldCheck,
+  Upload,
+  Layers,
+  Copy,
+  Check,
+} from 'lucide-react';
 
 interface ProfessionalTabProps {
   tags: ProfessionalTag[];
@@ -49,6 +66,15 @@ interface ProfessionalTabProps {
 }
 
 const DATA_TYPES: TagDataType[] = ['Real', 'LReal', 'DInt', 'Int', 'Bool', 'String'];
+const PRO_RETENTION_PRESETS = [
+  { days: 30, labelRu: '30 дн', labelEn: '30 d' },
+  { days: 90, labelRu: '90 дн', labelEn: '90 d' },
+  { days: 180, labelRu: '180 дн', labelEn: '180 d' },
+  { days: 365, labelRu: '1 год', labelEn: '1 yr' },
+  { days: 1095, labelRu: '3 года', labelEn: '3 yrs' },
+  { days: 1825, labelRu: '5 лет', labelEn: '5 yrs' },
+];
+const ALARM_CLASSES: Array<'Alarm' | 'Warning' | 'Event'> = ['Alarm', 'Warning', 'Event'];
 
 export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
   ({ tags, setTags, config, setConfig, result, lang, onShowToast, onUndo }) => {
@@ -59,6 +85,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
     const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
     const [isBulkAlarmModalOpen, setIsBulkAlarmModalOpen] = useState(false);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+    const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const [confirmState, setConfirmState] = useState<{
       open: boolean;
       kind: 'clear_tags' | 'clear_alarms';
@@ -66,6 +93,38 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
 
     const alarmTags: ProfessionalAlarmTag[] = useMemo(() => config.alarmTags || [], [config.alarmTags]);
     const diskCapGb = config.diskCapacityGb || 500;
+
+    const handleCopyValue = useCallback(
+      (key: string, value: string) => {
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+          navigator.clipboard.writeText(value).then(() => {
+            setCopiedKey(key);
+            window.setTimeout(() => setCopiedKey(null), 1500);
+          });
+        }
+      },
+      []
+    );
+
+    const handleAddSingleAlarm = () => {
+      setConfig((prev) => ({
+        ...prev,
+        includeAlarmLogging: true,
+        alarmTags: [
+          ...(prev.alarmTags || []),
+          {
+            id: createId('pat'),
+            name: `SCADA_Alarm_${(prev.alarmTags || []).length + 1}`,
+            alarmClass: 'Alarm',
+            triggerType: 'digital',
+            eventsPerDay: 10,
+            count: 1,
+            alarmLogId: 'alarm_logging',
+          },
+        ],
+      }));
+      onShowToast?.(lang === 'ru' ? 'Тревога добавлена' : 'Alarm added', 'success', onUndo);
+    };
 
     const handleUpdateTag = useCallback(
       (id: string, patch: Partial<ProfessionalTag>) => {
@@ -246,6 +305,32 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           },
         },
         {
+          key: 'impact',
+          header: lang === 'ru' ? 'Вклад' : 'Impact',
+          widthClass: 'w-28',
+          align: 'right',
+          render: (tag) => {
+            const m = estimateProTagRowMetrics(
+              tag,
+              config.retentionDays,
+              config.databaseHeadroomPct
+            );
+            return (
+              <div className="font-mono num-tabular text-right leading-tight">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  {formatCompactSize(m.totalMb)}
+                </div>
+                <div className="text-[10px] text-slate-600 dark:text-slate-400">
+                  {m.ratePerSec >= 10
+                    ? `${Math.round(m.ratePerSec)}`
+                    : m.ratePerSec.toFixed(1)}{' '}
+                  {lang === 'ru' ? 'зап/с' : 'rec/s'}
+                </div>
+              </div>
+            );
+          },
+        },
+        {
           key: 'actions',
           header: '',
           widthClass: 'w-12',
@@ -255,14 +340,14 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
               type="button"
               onClick={() => handleDeleteTag(tag.id)}
               aria-label={lang === 'ru' ? `Удалить ${tag.description}` : `Delete ${tag.description}`}
-              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 cursor-pointer"
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               <Trash2 className="w-4 h-4" aria-hidden="true" />
             </button>
           ),
         },
       ],
-      [lang, handleUpdateTag, handleDeleteTag]
+      [lang, config.retentionDays, config.databaseHeadroomPct, handleUpdateTag, handleDeleteTag]
     );
 
     const breakdownSlices = useMemo(
@@ -284,6 +369,20 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
 
     const totalTags = result.fastTagsCount + result.slowTagsCount;
     const primaryDiskStr = `${result.totalStorageGb.toFixed(2)} GB`;
+    const maxFitDays = useMemo(
+      () => estimateMaxRetentionDays(diskCapGb, result.totalStorageGb, config.retentionDays, 0.85),
+      [diskCapGb, result.totalStorageGb, config.retentionDays]
+    );
+    const alarmTableEvPerDay = useMemo(
+      () =>
+        Math.round(
+          alarmTags.reduce(
+            (sum, at) => sum + Math.max(0, at.eventsPerDay || 0) * Math.max(1, at.count || 1),
+            0
+          )
+        ),
+      [alarmTags]
+    );
 
     const kpiRail = (
       <>
@@ -291,7 +390,12 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           lang={lang}
           label={lang === 'ru' ? 'Требуемое место на диске (MDF + LDF)' : 'Total SQL Disk Footprint (MDF + LDF)'}
           value={primaryDiskStr}
-          sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${diskCapGb} GB / ${formatPlural(totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}`}
+          sublabel={
+            `${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${diskCapGb} GB · ${formatPlural(totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}` +
+            (maxFitDays
+              ? ` · ${lang === 'ru' ? `хватит на ~${maxFitDays} дн` : `fits ~${maxFitDays} d`}`
+              : '')
+          }
           status={
             result.expressLimitExceeded || result.segmentLimitExceeded || result.storageOccupancyPct > 90
               ? 'critical'
@@ -444,14 +548,32 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <NumericInput
-                label={lang === 'ru' ? 'Глубина архива' : 'Retention period'}
-                value={config.retentionDays}
-                min={1}
-                integer
-                unit={lang === 'ru' ? 'дн' : 'd'}
-                onChange={(val) => setConfig((prev) => ({ ...prev, retentionDays: val }))}
-              />
+              <div className="space-y-1.5">
+                <NumericInput
+                  label={lang === 'ru' ? 'Глубина архива' : 'Retention period'}
+                  value={config.retentionDays}
+                  min={1}
+                  integer
+                  unit={lang === 'ru' ? 'дн' : 'd'}
+                  onChange={(val) => setConfig((prev) => ({ ...prev, retentionDays: val }))}
+                />
+                <div className="flex flex-wrap gap-1">
+                  {PRO_RETENTION_PRESETS.map((p) => (
+                    <button
+                      key={p.days}
+                      type="button"
+                      onClick={() => setConfig((prev) => ({ ...prev, retentionDays: p.days }))}
+                      className={`min-h-[24px] px-1.5 py-0.5 rounded border text-[10px] font-mono num-tabular cursor-pointer ${
+                        config.retentionDays === p.days
+                          ? 'bg-[#00646E] text-white border-[#00646E]'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {lang === 'ru' ? p.labelRu : p.labelEn}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <NumericInput
                 label={lang === 'ru' ? 'Объем раздела БД' : 'Database volume size'}
                 value={diskCapGb}
@@ -472,30 +594,39 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             </div>
 
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="flex items-center justify-between gap-3">
-                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800 dark:text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={config.includeAlarmLogging}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, includeAlarmLogging: e.target.checked }))
-                    }
-                    className="w-4 h-4 accent-[#00646E]"
-                  />
-                  <Bell className="w-4 h-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-                  <span>Alarm Logging</span>
-                </label>
-                {config.includeAlarmLogging && (
-                  <div className="w-36">
-                    <NumericInput
-                      compact
-                      ariaLabel={lang === 'ru' ? 'Тревог в час' : 'Alarms per hour'}
-                      value={config.alarmsPerHour}
-                      min={0}
-                      unit={lang === 'ru' ? '/ч' : '/h'}
-                      onChange={(val) => setConfig((prev) => ({ ...prev, alarmsPerHour: val }))}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800 dark:text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={config.includeAlarmLogging}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, includeAlarmLogging: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#00646E]"
                     />
-                  </div>
+                    <Bell className="w-4 h-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                    <span>Alarm Logging</span>
+                  </label>
+                  {config.includeAlarmLogging && (
+                    <div className="w-36">
+                      <NumericInput
+                        compact
+                        ariaLabel={lang === 'ru' ? 'Тревог в час' : 'Alarms per hour'}
+                        value={config.alarmsPerHour}
+                        min={0}
+                        unit={lang === 'ru' ? '/ч' : '/h'}
+                        onChange={(val) => setConfig((prev) => ({ ...prev, alarmsPerHour: val }))}
+                      />
+                    </div>
+                  )}
+                </div>
+                {config.includeAlarmLogging && alarmTags.length > 0 && (
+                  <p className="text-[11px] font-mono num-tabular text-amber-800 dark:text-amber-300">
+                    {lang === 'ru'
+                      ? `Активна таблица тревог (${alarmTags.length}): ${(alarmTableEvPerDay / 24).toFixed(1)} соб/ч (${alarmTableEvPerDay.toLocaleString()} /сут)`
+                      : `Detailed alarm table active (${alarmTags.length}): ${(alarmTableEvPerDay / 24).toFixed(1)} ev/h (${alarmTableEvPerDay.toLocaleString()} /d)`}
+                  </p>
                 )}
               </div>
 
@@ -550,27 +681,69 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono num-tabular">
-                    {result.archiveItems.map((arch) => (
-                      <tr key={arch.id}>
-                        <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">
-                          {arch.name}
-                        </td>
-                        <td className="px-3 py-2">{arch.segmentCount}</td>
-                        <td
-                          className={`px-3 py-2 font-semibold ${
-                            arch.expressSegmentExceeded
-                              ? 'text-red-700 dark:text-red-400'
-                              : 'text-[#00646E] dark:text-[#22C4D6]'
-                          }`}
-                        >
-                          {arch.segmentMdfGb.toFixed(2)} GB
-                        </td>
-                        <td className="px-3 py-2 font-semibold">{arch.sizeGb.toFixed(2)} GB</td>
-                        <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400 truncate max-w-[200px]">
-                          {arch.path}
-                        </td>
-                      </tr>
-                    ))}
+                    {result.archiveItems.map((arch) => {
+                      const mdfVal = `${arch.segmentMdfGb.toFixed(2)} GB`;
+                      const totVal = `${arch.sizeGb.toFixed(2)} GB`;
+                      return (
+                        <tr key={arch.id}>
+                          <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">
+                            {arch.name}
+                          </td>
+                          <td className="px-3 py-2">{arch.segmentCount}</td>
+                          <td
+                            className={`px-3 py-2 font-semibold ${
+                              arch.expressSegmentExceeded
+                                ? 'text-red-700 dark:text-red-400'
+                                : 'text-[#00646E] dark:text-[#22C4D6]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(`${arch.id}-mdf`, mdfVal)}
+                              title={lang === 'ru' ? 'Копировать размер сегмента' : 'Copy segment size'}
+                              className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                            >
+                              <span>{mdfVal}</span>
+                              {copiedKey === `${arch.id}-mdf` ? (
+                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
+                              )}
+                            </button>
+                          </td>
+                          <td className="px-3 py-2 font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(`${arch.id}-tot`, totVal)}
+                              title={lang === 'ru' ? 'Копировать общий объем' : 'Copy total size'}
+                              className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                            >
+                              <span>{totVal}</span>
+                              {copiedKey === `${arch.id}-tot` ? (
+                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
+                              )}
+                            </button>
+                          </td>
+                          <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400 max-w-[220px]">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(`${arch.id}-path`, arch.path)}
+                              title={arch.path}
+                              className="inline-flex items-center gap-1 max-w-full hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer"
+                            >
+                              <span className="truncate">{arch.path}</span>
+                              {copiedKey === `${arch.id}-path` ? (
+                                <Check className="w-3 h-3 shrink-0 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
+                              )}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -640,8 +813,14 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                     <ExportTiaDropdown
                       lang={lang}
                       themeColor="blue"
-                      onExportXlsx={async () => {
-                        const bytes = await generateTiaPortalXlsx('professional', tags, 'TagLoggingFast');
+                      onExportXlsx={async (opts?: TiaXlsxExportOptions) => {
+                        const bytes = await generateTiaPortalXlsx(
+                          'professional',
+                          tags,
+                          'TagLoggingFast',
+                          undefined,
+                          opts
+                        );
                         downloadXlsxFile(bytes, 'TIA_WinCC_Professional_Tags.xlsx');
                         onShowToast?.(t.toastExportXlsx, 'success');
                       }}
@@ -665,17 +844,28 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                   <>
                     <button
                       type="button"
-                      onClick={() => setIsBulkAlarmModalOpen(true)}
+                      onClick={handleAddSingleAlarm}
                       className="min-h-[38px] px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" aria-hidden="true" />
-                      <span>{lang === 'ru' ? 'Добавить тревоги' : 'Add alarms'}</span>
+                      <span>{lang === 'ru' ? 'Добавить тревогу' : 'Add alarm'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsBulkAlarmModalOpen(true)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer"
+                    >
+                      {lang === 'ru' ? 'Пакет +N' : 'Bulk +N'}
                     </button>
                     <ExportTiaDropdown
                       lang={lang}
                       themeColor="amber"
-                      onExportXlsx={async () => {
-                        const bytes = await generateTiaPortalAlarmXlsx(alarmTags, [{ id: 'alarm_logging', name: 'AlarmLogging' }], { platform: 'professional' });
+                      onExportXlsx={async (opts?: TiaXlsxExportOptions) => {
+                        const bytes = await generateTiaPortalAlarmXlsx(
+                          alarmTags,
+                          [{ id: 'alarm_logging', name: 'AlarmLogging' }],
+                          { ...opts, platform: 'professional' }
+                        );
                         downloadXlsxFile(bytes, 'TIA_WinCC_Pro_Alarms.xlsx');
                         onShowToast?.(t.toastExportXlsx, 'success');
                       }}
@@ -781,8 +971,45 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                     ) : (
                       alarmTags.map((at) => (
                         <tr key={at.id}>
-                          <td className="px-3 py-2 font-mono font-medium">{at.name}</td>
-                          <td className="px-3 py-2">{at.alarmClass || 'Alarm'}</td>
+                          <td className="px-3 py-2 min-w-[180px]">
+                            <input
+                              type="text"
+                              value={at.name}
+                              onChange={(e) =>
+                                setConfig((prev) => ({
+                                  ...prev,
+                                  alarmTags: (prev.alarmTags || []).map((item) =>
+                                    item.id === at.id ? { ...item, name: e.target.value } : item
+                                  ),
+                                }))
+                              }
+                              aria-label={lang === 'ru' ? 'Имя сигнала тревоги' : 'Alarm signal name'}
+                              className="w-full min-h-[34px] px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
+                            />
+                          </td>
+                          <td className="px-3 py-2 w-28">
+                            <select
+                              value={at.alarmClass || 'Alarm'}
+                              onChange={(e) =>
+                                setConfig((prev) => ({
+                                  ...prev,
+                                  alarmTags: (prev.alarmTags || []).map((item) =>
+                                    item.id === at.id
+                                      ? { ...item, alarmClass: e.target.value as 'Alarm' | 'Warning' | 'Event' }
+                                      : item
+                                  ),
+                                }))
+                              }
+                              aria-label={lang === 'ru' ? 'Класс тревоги' : 'Alarm class'}
+                              className="w-full min-h-[34px] px-1.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-800 dark:text-slate-200"
+                            >
+                              {ALARM_CLASSES.map((cls) => (
+                                <option key={cls} value={cls}>
+                                  {cls}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
                           <td className="px-3 py-2 w-28">
                             <NumericInput
                               compact

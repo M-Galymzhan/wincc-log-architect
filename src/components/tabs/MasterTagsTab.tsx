@@ -21,6 +21,7 @@ import {
 } from '../../lib/calculator/smoothingEngine';
 import { translations } from '../../lib/i18n';
 import { ImportTagsModal } from '../ImportTagsModal';
+import { BulkAddModal } from '../BulkAddModal';
 import { SelectDataLogModal } from '../SelectDataLogModal';
 import { ConfirmModal } from '../ConfirmModal';
 import { ExportTiaDropdown } from '../ExportTiaDropdown';
@@ -37,6 +38,7 @@ import {
   generateTiaPortalXlsx,
   downloadFile,
   downloadXlsxFile,
+  TiaXlsxExportOptions,
 } from '../../lib/tiaExporter';
 import {
   SlidersHorizontal,
@@ -82,6 +84,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
     const [modeFilter, setModeFilter] = useState<string>('all');
     const [smoothingFilter, setSmoothingFilter] = useState<string>('all');
     const [editingId, setEditingId] = useState<string | null>(null);
+    const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
     const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
     const [dataLogModal, setDataLogModal] = useState<{
@@ -138,6 +141,60 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
       const converted = convertToMasterTags(parsed);
       setMasterTags((prev) => (mode === 'replace' ? converted : [...prev, ...converted]));
       onShowToast?.(t.importToastSuccess.replace('{n}', String(converted.length)), 'success', onUndo);
+    };
+
+    const handleBulkAdd = (params: {
+      count: number;
+      prefix: string;
+      cycleSec: number;
+      mode: 'cyclic' | 'onchange';
+      dataType?: TagDataType;
+      asGroup?: boolean;
+    }) => {
+      const targetLogName = unifiedDataLogs[0]?.name || 'Process_DataLog';
+      if (params.asGroup !== false) {
+        setMasterTags((prev) => [
+          ...prev,
+          {
+            id: createId('mt'),
+            name: `${params.prefix}Group`,
+            processTag: `DB100_${params.prefix}`,
+            description: `${params.prefix} (${params.count}x)`,
+            dataType: params.dataType || 'Real',
+            loggingMode: params.mode,
+            cycleSec: params.cycleSec,
+            cycleFactor: 1,
+            smoothingMode: 'no_smoothing',
+            limitScope: 'no_limits',
+            compressionMode: 'no_compression',
+            count: params.count,
+            targetLogName,
+          },
+        ]);
+      } else {
+        const limit = Math.min(params.count, 500);
+        const batch: MasterLoggingTag[] = Array.from({ length: limit }, (_, idx) => ({
+          id: createId('mt'),
+          name: `${params.prefix}${idx + 1}`,
+          processTag: `DB100_${params.prefix}${idx + 1}`,
+          description: `${params.prefix}${idx + 1}`,
+          dataType: params.dataType || 'Real',
+          loggingMode: params.mode,
+          cycleSec: params.cycleSec,
+          cycleFactor: 1,
+          smoothingMode: 'no_smoothing',
+          limitScope: 'no_limits',
+          compressionMode: 'no_compression',
+          count: 1,
+          targetLogName,
+        }));
+        setMasterTags((prev) => [...prev, ...batch]);
+      }
+      onShowToast?.(
+        lang === 'ru' ? `Добавлено мастер-тегов: ${params.count}` : `Added ${params.count} master tags`,
+        'success',
+        onUndo
+      );
     };
 
     const initiateComfortPush = () => {
@@ -220,34 +277,69 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           ),
         },
         {
-          key: 'type',
-          header: lang === 'ru' ? 'Тип / Кол-во' : 'Type / Qty',
-          widthClass: 'w-28',
+          key: 'dataType',
+          header: lang === 'ru' ? 'Тип' : 'Type',
+          widthClass: 'w-24',
           render: (tag) => (
-            <span className="font-mono num-tabular text-slate-800 dark:text-slate-200">
-              {tag.dataType} x{tag.count}
-            </span>
+            <select
+              value={tag.dataType}
+              onChange={(e) => handleUpdateTag(tag.id, { dataType: e.target.value as TagDataType })}
+              aria-label={lang === 'ru' ? 'Тип данных' : 'Data type'}
+              className="w-full min-h-[34px] px-1.5 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-800 dark:text-slate-200"
+            >
+              {DATA_TYPES.map((dt) => (
+                <option key={dt} value={dt}>
+                  {dt}
+                </option>
+              ))}
+            </select>
           ),
         },
         {
-          key: 'mode',
-          header: lang === 'ru' ? 'Режим / Цикл' : 'Mode / Cycle',
-          widthClass: 'w-36',
+          key: 'cycle',
+          header: lang === 'ru' ? 'Цикл / Режим' : 'Cycle / Mode',
+          widthClass: 'w-32',
           render: (tag) => (
-            <div className="font-mono num-tabular">
-              <div>
-                {tag.loggingMode === 'cyclic'
-                  ? t.modeCyclic
-                  : tag.loggingMode === 'ondemand'
+            <div className="space-y-0.5">
+              {tag.loggingMode === 'cyclic' ? (
+                <NumericInput
+                  compact
+                  ariaLabel={lang === 'ru' ? 'Цикл в секундах' : 'Cycle in seconds'}
+                  value={tag.cycleSec}
+                  min={0.01}
+                  unit="s"
+                  onChange={(val) => handleUpdateTag(tag.id, { cycleSec: val })}
+                />
+              ) : (
+                <div className="font-mono text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                  {tag.loggingMode === 'ondemand'
                     ? lang === 'ru'
                       ? 'По триггеру'
                       : 'On demand'
                     : t.modeOnChange}
-              </div>
-              <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                {tag.cycleSec}s {tag.cycleFactor && tag.cycleFactor > 1 ? `x${tag.cycleFactor}` : ''}
-              </div>
+                </div>
+              )}
+              {tag.loggingMode === 'cyclic' && tag.cycleFactor && tag.cycleFactor > 1 && (
+                <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                  x{tag.cycleFactor}
+                </div>
+              )}
             </div>
+          ),
+        },
+        {
+          key: 'count',
+          header: lang === 'ru' ? 'Кол-во' : 'Qty',
+          widthClass: 'w-24',
+          render: (tag) => (
+            <NumericInput
+              compact
+              ariaLabel={lang === 'ru' ? 'Количество' : 'Quantity'}
+              value={tag.count}
+              min={1}
+              integer
+              onChange={(val) => handleUpdateTag(tag.id, { count: val })}
+            />
           ),
         },
         {
@@ -258,7 +350,11 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
             const factor = calculateDataReductionFactor(tag);
             const pct = Math.max(0, Math.round((1 - factor) * 100));
             return (
-              <div className="text-xs">
+              <button
+                type="button"
+                onClick={() => setEditingId(tag.id)}
+                className="text-left text-xs hover:underline cursor-pointer"
+              >
                 <div className="font-medium text-slate-800 dark:text-slate-200">
                   {tag.smoothingMode === 'swinging_door'
                     ? 'Swinging Door'
@@ -283,7 +379,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                     -{pct}%
                   </div>
                 )}
-              </div>
+              </button>
             );
           },
         },
@@ -340,7 +436,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                 type="button"
                 onClick={() => handleDeleteTag(tag.id)}
                 aria-label={lang === 'ru' ? `Удалить ${tag.name}` : `Delete ${tag.name}`}
-                className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 cursor-pointer"
+                className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -348,7 +444,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           ),
         },
       ],
-      [lang, t.modeCyclic, t.modeOnChange, handleDeleteTag]
+      [lang, t.modeOnChange, handleUpdateTag, handleDeleteTag]
     );
 
     const kpiRail = (
@@ -423,8 +519,14 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
 
               <ExportTiaDropdown
                 lang={lang}
-                onExportXlsx={async () => {
-                  const bytes = await generateTiaPortalXlsx('master_tags', masterTags, 'Process_DataLog');
+                onExportXlsx={async (opts?: TiaXlsxExportOptions) => {
+                  const bytes = await generateTiaPortalXlsx(
+                    'master_tags',
+                    masterTags,
+                    'Process_DataLog',
+                    undefined,
+                    opts
+                  );
                   downloadXlsxFile(bytes, 'TIA_Master_Logging_Tags.xlsx');
                   onShowToast?.(t.toastExportXlsx, 'success');
                 }}
@@ -518,6 +620,13 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
                   <span>{lang === 'ru' ? 'Добавить тег' : 'Add tag'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkModalOpen(true)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                  {lang === 'ru' ? 'Пакет +N' : 'Bulk +N'}
                 </button>
                 <button
                   type="button"
@@ -914,6 +1023,14 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
             </ul>
           </div>
         </Modal>
+
+        <BulkAddModal
+          isOpen={isBulkModalOpen}
+          onClose={() => setIsBulkModalOpen(false)}
+          onAdd={handleBulkAdd}
+          tab="master_tags"
+          lang={lang}
+        />
 
         <ImportTagsModal
           isOpen={isImportModalOpen}

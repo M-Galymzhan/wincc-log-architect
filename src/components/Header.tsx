@@ -16,6 +16,7 @@ import {
   Undo2,
   Redo2,
   MoreHorizontal,
+  RotateCcw,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -28,6 +29,7 @@ interface HeaderProps {
   onOpenPresets: () => void;
   onExportJson: () => void;
   onImportJson: () => void;
+  onResetProject: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -52,6 +54,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
     onOpenPresets,
     onExportJson,
     onImportJson,
+    onResetProject,
     canUndo,
     canRedo,
     onUndo,
@@ -116,12 +119,12 @@ export const Header: React.FC<HeaderProps> = React.memo(
                 rel="noopener noreferrer"
                 title={
                   lang === 'ru'
-                    ? 'Версия v3.0.0 на GitHub'
-                    : 'Release v3.0.0 on GitHub'
+                    ? 'Версия v3.1.0 на GitHub'
+                    : 'Release v3.1.0 on GitHub'
                 }
                 className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] border border-[#00646E]/25 dark:border-[#22C4D6]/30 shrink-0"
               >
-                v3.0.0
+                v3.1.0
               </a>
             </div>
 
@@ -197,6 +200,16 @@ export const Header: React.FC<HeaderProps> = React.memo(
                 className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <Upload className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onResetProject}
+                title={lang === 'ru' ? 'Сбросить проект к настройкам по умолчанию' : 'Reset project to defaults'}
+                aria-label={lang === 'ru' ? 'Сбросить проект' : 'Reset project'}
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
               </button>
 
               <div
@@ -399,6 +412,19 @@ export const Header: React.FC<HeaderProps> = React.memo(
                         <span>JSON &uarr;</span>
                       </button>
                     </div>
+                    <div className="border-t border-slate-200 dark:border-slate-800 my-1" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onResetProject();
+                      }}
+                      className="w-full min-h-[40px] px-2.5 py-1.5 rounded-md text-left font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                      <span>{lang === 'ru' ? 'Сбросить проект' : 'Reset project'}</span>
+                    </button>
                   </div>
                 )}
               </div>

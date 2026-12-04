@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og';
 
-export const alt = 'Siemens WinCC Log & Storage Architect v3.0.0';
+export const alt = 'Siemens WinCC Log & Storage Architect v3.1.0';
 export const size = {
   width: 1200,
   height: 630,
@@ -82,7 +82,7 @@ export default async function Image() {
               fontFamily: 'monospace',
             }}
           >
-            v3.0.0
+            v3.1.0
           </div>
         </div>
 

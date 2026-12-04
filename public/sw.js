@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wincc-log-architect-v3-0-0';
+const CACHE_NAME = 'wincc-log-architect-v3-1-0';
 
 const APP_SHELL_URLS = [
   '/ru',

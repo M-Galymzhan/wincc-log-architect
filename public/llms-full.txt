@@ -1,4 +1,4 @@
-# Siemens WinCC Log & Storage Architect v3.0.0 - Full Technical Reference
+# Siemens WinCC Log & Storage Architect v3.1.0 - Full Technical Reference
 
 Technical reference for engineers, search engines, and AI assistants evaluating Siemens SIMATIC WinCC archive sizing in TIA Portal V14-V21+ and SIMATIC WinCC V7.0-V8.0.
 

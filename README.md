@@ -3,15 +3,15 @@
 Инженерный калькулятор архивов, ресурса флеш-памяти, нагрузки сети и таблиц тегов для **Siemens TIA Portal (V14-V21+)** и **SIMATIC WinCC V7/V8**.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.0.0-00646E?style=for-the-badge" alt="Version 3.0.0" />
+  <img src="https://img.shields.io/badge/Version-3.1.0-00646E?style=for-the-badge" alt="Version 3.1.0" />
   <img src="https://img.shields.io/badge/Next.js-16.3.4-black?style=for-the-badge&logo=next.js" alt="Next.js" />
   <img src="https://img.shields.io/badge/React-19.2.8-blue?style=for-the-badge&logo=react" alt="React" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-4-38B2AC?style=for-the-badge&logo=tailwind-css" alt="Tailwind CSS" />
   <img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Tests-Vitest-047857?style=for-the-badge" alt="Vitest" />
+  <img src="https://img.shields.io/badge/Tests-Vitest-047857?style=for-the-badge&logo=vitest" alt="Vitest" />
 </p>
 
-## Возможности (v3.0.0)
+## Возможности (v3.1.0)
 
 ### 1. WinCC Unified (Basic, Comfort MTP700-2200 и PC Runtime)
 - Выбор конкретной аппаратной модели: **Unified Basic MTP400-1200** (лимит 50 тегов, только USB), **Unified Comfort MTP700-2200** (5 000 тегов, 50 журналов, 400 сегментов/журнал, цикл >= 500 мс) и **WinCC Unified PC Runtime**.
@@ -62,6 +62,7 @@ npm run build
 
 ## История версий
 
+- **v3.1.0** (2026-12-03): Пожурнальная спецификация параметров TIA Portal (`Макс. сегмент`, `Макс. журнал`, формат `d.hh:mm:ss`, копирование в 1 клик) для каждого Data / Alarm / Event / Audit лога на вкладках Unified и Comfort; выбор фокуса KPI-рейла по конкретному журналу; ввод длительности сегмента в днях или часах (`дн / ч`) с пресетами и автоподбором `Auto-tune`; исправление наследования глобальной глубины/сегмента журналами и кнопка сброса к глобальным; обратный расчет «поместится ~N дн»; вклад в МБ/зап/с по каждой строке таблицы тегов; путь монтирования X51/X61; настройка `Connection` и раскрытия `Qty (xN)` при экспорте XLSX; массовое добавление и инлайн-редактирование в Мастер-тегах; кнопка сброса проекта с подтверждением и Undo.
 - **v3.0.0** (2026-12-02): Полный редизайн Swiss/CAD Workbench с прилипающей панелью KPI и нативными SVG-графиками; поддержка MS SQL Server для Unified PC RT и выбор моделей панелей Unified Basic / Comfort / KTP400 / RT Advanced; поиск, фильтры, массовое редактирование, виртуализация таблиц и Undo/Redo; 10 статических SSR-маршрутов `/ru/...` и `/en/...`; оффлайн PWA Service Worker; переход на Vitest и очистка каталога MLFB/SIOS.
 - **v2.18.0** (2026-09-24): Расширенная SEO-структура, `llms.txt`, `llms-full.txt`, маршруты вкладок и проверка ISA-18.2.
 

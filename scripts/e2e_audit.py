@@ -173,11 +173,37 @@ def main():
             print("[PASS] ReportModal from Master Tags renders all platform sections cleanly")
         page.keyboard.press("Escape")
 
-        # 3e. Professional screenshot (Desktop Dark)
+        # 3e. v3.1.0 Per-log TIA table, Days/Hours SegmentDurationInput & Global Retention Inheritance
+        page.goto(f"{BASE_URL}/ru/unified", wait_until="networkidle")
+        u_main = page.locator("main").inner_text()
+        for expected_log in ("Trend_Logs", "Alarms_log", "Events_log"):
+            if expected_log not in u_main:
+                failures.append(f"Unified per-log TIA table missing '{expected_log}'")
+        # Click '7 дн' segment preset -> verify TIA TimeSpan 7.00:00:00 (168 ч)
+        page.get_by_role("button", name="7 дн", exact=True).last.click()
+        page.wait_for_timeout(150)
+        u_after_7d = page.locator("main").inner_text()
+        if "7.00:00:00" not in u_after_7d:
+            failures.append("SegmentDurationInput 7d preset did not render TIA TimeSpan '7.00:00:00'")
+        else:
+            print("[PASS] SegmentDurationInput 7d preset updates TIA TimeSpan to 7.00:00:00")
+
+        # Verify global retentionDays change propagates immediately to total archive size
+        kpi_before = page.locator("aside").inner_text()
+        page.get_by_role("button", name="90 дн", exact=True).first.click()
+        page.wait_for_timeout(150)
+        kpi_after = page.locator("aside").inner_text()
+        if kpi_before == kpi_after:
+            failures.append("Changing global retentionDays to 90d did not update KPI rail (inheritance bug)")
+        else:
+            print("[PASS] Global retentionDays change propagates immediately to per-log totals")
+        page.screenshot(path=os.path.join(ARTIFACT_DIR, "desktop_ru_unified_v31_dark.png"), full_page=True)
+
+        # 3f. Professional screenshot (Desktop Dark)
         page.goto(f"{BASE_URL}/ru/professional", wait_until="networkidle")
         page.screenshot(path=os.path.join(ARTIFACT_DIR, "desktop_ru_professional_dark.png"), full_page=False)
 
-        # 3f. Light mode persistence across reload + Desktop Light screenshot
+        # 3g. Light mode persistence across reload + Desktop Light screenshot
         page.goto(f"{BASE_URL}/ru/unified", wait_until="networkidle")
         page.get_by_role("button", name="Светлая тема").click()
         page.wait_for_timeout(150)

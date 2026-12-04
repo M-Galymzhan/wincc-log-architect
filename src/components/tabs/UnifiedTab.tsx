@@ -19,6 +19,15 @@ import {
 } from '../../lib/types';
 import { translations, formatPlural } from '../../lib/i18n';
 import { getUnifiedModelSpecs } from '../../lib/calculator/unifiedEngine';
+import {
+  estimateMaxRetentionDays,
+  estimateUnifiedTagRowMetrics,
+  formatCompactSize,
+  formatTiaDaysSpan,
+  formatTiaTimeSpan,
+  getStorageMountPath,
+  recommendUnifiedSegmentHours,
+} from '../../lib/calculator/sizingHelpers';
 import { TrafficGauge } from '../TrafficGauge';
 import { NetworkBandwidthCard } from '../NetworkBandwidthCard';
 import { BulkAddModal } from '../BulkAddModal';
@@ -27,9 +36,11 @@ import { ConfirmModal } from '../ConfirmModal';
 import { ImportTagsModal } from '../ImportTagsModal';
 import { ExportTiaDropdown } from '../ExportTiaDropdown';
 import { NumericInput } from '../ui/NumericInput';
+import { SegmentDurationInput } from '../ui/SegmentDurationInput';
 import { WorkbenchLayout } from '../workbench/WorkbenchLayout';
 import { StorageMediumSection } from '../workbench/StorageMediumSection';
 import { UnifiedLogManager } from '../workbench/MultiLogManager';
+import { UnifiedLogSpecTable } from '../workbench/LogSpecificationTable';
 import { TagDataTable, TagDataTableColumn } from '../workbench/TagDataTable';
 import { KpiMetricCard, KpiStatGrid, Isa18StatusCard } from '../workbench/KpiRail';
 import { WarningsPanel } from '../workbench/WarningsPanel';
@@ -43,9 +54,10 @@ import {
   generateTiaPortalAlarmXlsx,
   downloadFile,
   downloadXlsxFile,
+  type TiaXlsxExportOptions,
 } from '../../lib/tiaExporter';
 import { convertToUnifiedTags, ParsedTagItem } from '../../lib/tagImporter';
-import { Plus, Trash2, Layers, Bell, Cpu, Upload, Database } from 'lucide-react';
+import { Plus, Trash2, Layers, Bell, Cpu, Upload, Database, Wand2 } from 'lucide-react';
 
 interface UnifiedTabProps {
   tags: UnifiedTag[];
@@ -72,6 +84,15 @@ const UNIFIED_MODELS: { value: UnifiedDeviceModel; group: 'basic' | 'comfort' | 
   { value: 'pc_rt', group: 'pc', label: 'WinCC Unified PC Runtime (SQLite / MS SQL)' },
 ];
 
+const RETENTION_PRESETS = [
+  { days: 7, labelRu: '7 дн', labelEn: '7 d' },
+  { days: 30, labelRu: '30 дн', labelEn: '30 d' },
+  { days: 90, labelRu: '90 дн', labelEn: '90 d' },
+  { days: 180, labelRu: '180 дн', labelEn: '180 d' },
+  { days: 365, labelRu: '1 год', labelEn: '1 yr' },
+  { days: 1825, labelRu: '5 лет', labelEn: '5 yrs' },
+];
+
 const DATA_TYPES: TagDataType[] = ['Real', 'LReal', 'DInt', 'Int', 'Bool', 'String'];
 
 export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
@@ -81,6 +102,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
     const [modeFilter, setModeFilter] = useState<string>('all');
     const [typeFilter, setTypeFilter] = useState<string>('all');
     const [logFilter, setLogFilter] = useState<string>('all');
+    const [selectedKpiLogId, setSelectedKpiLogId] = useState<string>('all');
 
     const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
     const [isBulkAlarmModalOpen, setIsBulkAlarmModalOpen] = useState(false);
@@ -94,36 +116,31 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       () =>
         config.dataLogs && config.dataLogs.length > 0
           ? config.dataLogs
-          : [
-              {
-                id: 'default_data_log',
-                name: 'Process_DataLog',
-                retentionDays: config.retentionDays || 30,
-                segmentHours: config.segmentHours || 24,
-                enabled: true,
-              },
-            ],
-      [config.dataLogs, config.retentionDays, config.segmentHours]
+          : [{ id: 'default_data_log', name: 'Trend_Logs', enabled: true }],
+      [config.dataLogs]
     );
 
     const alarmLogs: UnifiedAlarmLogConfig[] = useMemo(
       () =>
         config.alarmLogs !== undefined
           ? config.alarmLogs
-          : [
-              {
-                id: 'alarms_log',
-                name: 'Alarms_log',
-                entriesPerDay: 50,
-                retentionDays: config.retentionDays || 30,
-                segmentHours: config.segmentHours || 24,
-                enabled: true,
-              },
-            ],
-      [config.alarmLogs, config.retentionDays, config.segmentHours]
+          : [{ id: 'alarms_log', name: 'Alarms_log', entriesPerDay: 50, enabled: true }],
+      [config.alarmLogs]
     );
 
     const alarmTags: UnifiedAlarmTag[] = useMemo(() => config.alarmTags || [], [config.alarmTags]);
+
+    const alarmTagSummaryByLog = useMemo(() => {
+      const map: Record<string, { tagCount: number; eventsPerDay: number }> = {};
+      alarmTags.forEach((at) => {
+        const targetId = at.alarmLogId || alarmLogs[0]?.id || 'alarms_log';
+        if (!map[targetId]) map[targetId] = { tagCount: 0, eventsPerDay: 0 };
+        const qty = Math.max(1, at.count || 1);
+        map[targetId].tagCount += qty;
+        map[targetId].eventsPerDay += Math.max(0, at.eventsPerDay || 0) * qty;
+      });
+      return map;
+    }, [alarmTags, alarmLogs]);
 
     const currentModel: UnifiedDeviceModel =
       config.deviceModel || (config.deviceType === 'pc_rt' ? 'pc_rt' : 'ucp_mtp1200');
@@ -132,6 +149,12 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
     const modelSpecs = useMemo(
       () => getUnifiedModelSpecs(currentModel, config.deviceType, currentBackend),
       [currentModel, config.deviceType, currentBackend]
+    );
+    const mountPath = getStorageMountPath(
+      'unified',
+      config.storageMedium,
+      modelSpecs.isPcRt,
+      currentBackend === 'mssql'
     );
 
     const handleModelChange = (model: UnifiedDeviceModel) => {
@@ -169,6 +192,53 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       }));
     };
 
+    const handleAutoTuneSegment = () => {
+      const maxDailyBytes = Math.max(0, ...result.logItems.map((l) => l.dailyRawBytes || 0));
+      const optimal = recommendUnifiedSegmentHours(
+        config.retentionDays,
+        maxDailyBytes,
+        config.headroomPct,
+        currentBackend === 'mssql',
+        config.sqlEdition === 'express'
+      );
+      setConfig((prev) => ({
+        ...prev,
+        segmentHours: optimal,
+        dataLogs: (prev.dataLogs || dataLogs).map((dl) => ({ ...dl, segmentHours: undefined })),
+        alarmLogs: (prev.alarmLogs || alarmLogs).map((al) => ({ ...al, segmentHours: undefined })),
+      }));
+      onShowToast?.(
+        lang === 'ru'
+          ? `Подобран оптимальный сегмент: ${formatTiaTimeSpan(optimal)} (${optimal} ч)`
+          : `Optimal segment applied: ${formatTiaTimeSpan(optimal)} (${optimal} h)`,
+        'success',
+        onUndo
+      );
+    };
+
+    const handleResetLogOverrides = () => {
+      setConfig((prev) => ({
+        ...prev,
+        dataLogs: (prev.dataLogs || dataLogs).map((dl) => ({
+          ...dl,
+          retentionDays: undefined,
+          segmentHours: undefined,
+        })),
+        alarmLogs: (prev.alarmLogs || alarmLogs).map((al) => ({
+          ...al,
+          retentionDays: undefined,
+          segmentHours: undefined,
+        })),
+      }));
+      onShowToast?.(
+        lang === 'ru'
+          ? 'Все журналы синхронизированы с глобальными сроком и сегментом'
+          : 'All logs synced to global retention and segment period',
+        'info',
+        onUndo
+      );
+    };
+
     const handleAddTag = () => {
       const newTag: UnifiedTag = {
         id: createId('ut'),
@@ -182,6 +252,20 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       };
       setTags((prev) => [...prev, newTag]);
       onShowToast?.(lang === 'ru' ? 'Тег добавлен' : 'Tag added', 'success');
+    };
+
+    const handleAddSingleAlarm = () => {
+      const nextAlarm: UnifiedAlarmTag = {
+        id: createId('uat'),
+        name: `Alarm_Signal_${alarmTags.length + 1}`,
+        alarmClass: 'Alarm',
+        triggerType: 'digital',
+        eventsPerDay: 2,
+        count: 1,
+        alarmLogId: alarmLogs[0]?.id || 'alarms_log',
+      };
+      setConfig((prev) => ({ ...prev, alarmTags: [...(prev.alarmTags || []), nextAlarm] }));
+      onShowToast?.(lang === 'ru' ? 'Сигнал тревоги добавлен' : 'Alarm signal added', 'success');
     };
 
     const handleBulkAdd = (params: {
@@ -264,20 +348,29 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       });
     }, [tags, modeFilter, typeFilter, logFilter, dataLogs]);
 
-    const handleExportDataXlsx = async () => {
-      const bytes = await generateTiaPortalXlsx('unified', tags, dataLogs[0]?.name || 'Process_DataLog', dataLogs);
+    const handleExportDataXlsx = async (opts?: TiaXlsxExportOptions) => {
+      const bytes = await generateTiaPortalXlsx(
+        'unified',
+        tags,
+        dataLogs[0]?.name || 'Trend_Logs',
+        dataLogs,
+        { ...opts, gmpRelevant: config.includeAudit }
+      );
       downloadXlsxFile(bytes, 'TIA_Unified_Logging_Tags.xlsx');
       onShowToast?.(t.toastExportXlsx, 'success');
     };
 
     const handleExportDataCsv = () => {
-      const csv = generateTiaPortalCsv('unified', tags, dataLogs[0]?.name || 'Process_DataLog', dataLogs);
+      const csv = generateTiaPortalCsv('unified', tags, dataLogs[0]?.name || 'Trend_Logs', dataLogs);
       downloadFile(csv, 'TIA_Unified_Logging_Tags.csv');
       onShowToast?.(t.toastExportCsv, 'success');
     };
 
-    const handleExportAlarmXlsx = async () => {
-      const bytes = await generateTiaPortalAlarmXlsx(alarmTags, alarmLogs, { platform: 'unified' });
+    const handleExportAlarmXlsx = async (opts?: TiaXlsxExportOptions) => {
+      const bytes = await generateTiaPortalAlarmXlsx(alarmTags, alarmLogs, {
+        ...opts,
+        platform: 'unified',
+      });
       downloadXlsxFile(bytes, 'TIA_Unified_Alarm_Tags.xlsx');
       onShowToast?.(t.toastExportXlsx, 'success');
     };
@@ -293,16 +386,31 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         {
           key: 'description',
           header: lang === 'ru' ? 'Имя / Описание тега' : 'Tag Name / Description',
-          widthClass: 'min-w-[180px]',
-          render: (tag) => (
-            <input
-              type="text"
-              value={tag.description}
-              onChange={(e) => handleUpdateTag(tag.id, { description: e.target.value })}
-              aria-label={lang === 'ru' ? 'Описание тега' : 'Tag description'}
-              className="w-full min-h-[34px] px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent hover:border-slate-400 focus:border-[#00646E] text-slate-900 dark:text-slate-100"
-            />
-          ),
+          widthClass: 'min-w-[170px]',
+          render: (tag) => {
+            const metrics = estimateUnifiedTagRowMetrics(
+              tag,
+              config.perEntryBytes,
+              config.retentionDays,
+              config.headroomPct
+            );
+            return (
+              <div className="space-y-1">
+                <input
+                  type="text"
+                  value={tag.description}
+                  onChange={(e) => handleUpdateTag(tag.id, { description: e.target.value })}
+                  aria-label={lang === 'ru' ? 'Описание тега' : 'Tag description'}
+                  className="w-full min-h-[34px] px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent hover:border-slate-400 focus:border-[#00646E] text-slate-900 dark:text-slate-100"
+                />
+                {metrics.hasSmoothing && (
+                  <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300">
+                    {tag.smoothingMode === 'swinging_door' ? 'Swinging Door' : 'Smoothed'} (-{metrics.smoothingSavedPct}%)
+                  </span>
+                )}
+              </div>
+            );
+          },
         },
         {
           key: 'dataType',
@@ -342,7 +450,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         },
         {
           key: 'rate',
-          header: lang === 'ru' ? 'Цикл (с) / Частота' : 'Cycle (s) / Rate',
+          header: lang === 'ru' ? 'Цикл / Частота' : 'Cycle / Rate',
           widthClass: 'w-28',
           render: (tag) =>
             tag.mode === 'cyclic' ? (
@@ -388,7 +496,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         {
           key: 'log',
           header: lang === 'ru' ? 'Журнал' : 'Data Log',
-          widthClass: 'w-36',
+          widthClass: 'w-32',
           render: (tag) => (
             <select
               value={tag.dataLogId || dataLogs[0]?.id || ''}
@@ -405,9 +513,35 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           ),
         },
         {
+          key: 'impact',
+          header: lang === 'ru' ? 'Вклад' : 'Impact',
+          widthClass: 'w-28',
+          align: 'right',
+          render: (tag) => {
+            const logObj = dataLogs.find((dl) => dl.id === (tag.dataLogId || dataLogs[0]?.id));
+            const rowRetDays = logObj?.retentionDays ?? config.retentionDays;
+            const m = estimateUnifiedTagRowMetrics(
+              tag,
+              config.perEntryBytes,
+              rowRetDays,
+              config.headroomPct
+            );
+            return (
+              <div className="font-mono num-tabular text-right leading-tight">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                  {formatCompactSize(m.totalMb)}
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                  {m.ratePerSec.toFixed(1)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
+                </div>
+              </div>
+            );
+          },
+        },
+        {
           key: 'actions',
           header: '',
-          widthClass: 'w-12',
+          widthClass: 'w-11',
           align: 'right',
           render: (tag) => (
             <button
@@ -421,7 +555,17 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           ),
         },
       ],
-      [lang, t.modeCyclic, t.modeOnChange, dataLogs, handleUpdateTag, handleDeleteTag]
+      [
+        lang,
+        t.modeCyclic,
+        t.modeOnChange,
+        dataLogs,
+        config.perEntryBytes,
+        config.retentionDays,
+        config.headroomPct,
+        handleUpdateTag,
+        handleDeleteTag,
+      ]
     );
 
     const breakdownSlices = useMemo(() => {
@@ -444,10 +588,29 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       ];
     }, [result.logItems, result.sqlLdfGb]);
 
+    const activeLogItems = useMemo(
+      () => result.logItems.filter((l) => l.enabled),
+      [result.logItems]
+    );
+    const focusedLog = useMemo(
+      () => (selectedKpiLogId === 'all' ? null : activeLogItems.find((l) => l.id === selectedKpiLogId) || null),
+      [selectedKpiLogId, activeLogItems]
+    );
+
     const primaryFootprint =
       result.totalStorageUsedGb >= 1
         ? `${result.totalStorageUsedGb.toFixed(2)} GB`
         : `${result.totalStorageUsedMb} MB`;
+
+    const maxFitDays = useMemo(
+      () =>
+        estimateMaxRetentionDays(
+          config.storageSizeGb || 32,
+          result.totalStorageUsedGb,
+          config.retentionDays
+        ),
+      [config.storageSizeGb, result.totalStorageUsedGb, config.retentionDays]
+    );
 
     const maxSegMdfGb = useMemo(
       () => Math.max(0, ...result.logItems.map((l) => l.segmentMdfGb || 0)),
@@ -468,65 +631,172 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
 
     const kpiRail = (
       <>
-        <KpiMetricCard
-          lang={lang}
-          label={
-            currentBackend === 'mssql'
-              ? lang === 'ru'
-                ? 'Объем архива (MDF + LDF)'
-                : 'Total Archive (MDF + LDF)'
-              : lang === 'ru'
-                ? 'Суммарный объем архивов (SQLite)'
-                : 'Total Archive Footprint (SQLite)'
-          }
-          value={primaryFootprint}
-          sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${config.storageSizeGb} GB / ${formatPlural(result.totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}`}
-          status={
-            result.storageOccupancyPct > 90 || result.sqlExpressLimitExceeded
-              ? 'critical'
-              : result.storageOccupancyPct > 75 || result.warnings.length > 0
-                ? 'warning'
-                : 'safe'
-          }
-          copyText={primaryFootprint}
-        />
+        {/* Per-log focus selector in KPI rail */}
+        {activeLogItems.length > 1 && (
+          <div className="workbench-panel p-2.5 flex items-center justify-between gap-2">
+            <label
+              htmlFor="unified-kpi-focus"
+              className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 shrink-0"
+            >
+              {lang === 'ru' ? 'Фокус KPI:' : 'KPI focus:'}
+            </label>
+            <select
+              id="unified-kpi-focus"
+              value={focusedLog ? focusedLog.id : 'all'}
+              onChange={(e) => setSelectedKpiLogId(e.target.value)}
+              className="flex-1 min-w-0 min-h-[32px] px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
+            >
+              <option value="all">
+                {lang === 'ru'
+                  ? `Все журналы (${activeLogItems.length})`
+                  : `All logs (${activeLogItems.length})`}
+              </option>
+              {activeLogItems.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name} ({l.sqliteSegmentMb} MB/seg)
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
-        <KpiStatGrid
-          items={[
-            {
-              label: lang === 'ru' ? 'Макс. сегмент (4 МБ шаг)' : 'Max Segment (4 MB step)',
-              value: `${result.sqliteSegmentMb} MB`,
-              tone: 'accent',
-            },
-            {
-              label: lang === 'ru' ? 'Сегментов (макс/журнал)' : 'Segments (max/log)',
-              value: `${result.totalSegments} / ${modelSpecs.maxSegmentsPerLog}`,
-              tone: result.rule3SegmentsValid ? 'default' : 'critical',
-            },
-            {
-              label: lang === 'ru' ? 'Лимит тегов модели' : 'Model Tag Limit',
-              value: `${result.totalTags.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} / ${result.maxAllowedLoggingTags.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')}`,
-              tone: result.totalTags > result.maxAllowedLoggingTags ? 'critical' : 'default',
-            },
-            {
-              label:
+        {focusedLog ? (
+          <>
+            <KpiMetricCard
+              lang={lang}
+              label={`${focusedLog.name} (${lang === 'ru' ? 'Max log size' : 'Max log size'})`}
+              value={formatCompactSize(focusedLog.totalLogMb)}
+              sublabel={`${Math.round(focusedLog.totalLogMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} MB (${focusedLog.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'карты' : 'of medium'})`}
+              status={focusedLog.expressSegmentExceeded || focusedLog.totalSegments > modelSpecs.maxSegmentsPerLog ? 'critical' : 'safe'}
+              copyText={String(Math.round(focusedLog.totalLogMb))}
+            />
+            <KpiStatGrid
+              items={[
+                {
+                  label: lang === 'ru' ? 'Max segment (4 МБ шаг)' : 'Max segment (4 MB step)',
+                  value: `${focusedLog.sqliteSegmentMb} MB`,
+                  tone: 'accent',
+                },
+                {
+                  label: lang === 'ru' ? 'Сегментов' : 'Segments',
+                  value: `${focusedLog.totalSegments} / ${modelSpecs.maxSegmentsPerLog}`,
+                  tone: focusedLog.totalSegments > modelSpecs.maxSegmentsPerLog ? 'critical' : 'default',
+                },
+                {
+                  label: 'Segment period (TIA)',
+                  value: formatTiaTimeSpan(focusedLog.segmentHours),
+                },
+                {
+                  label: 'Log period (TIA)',
+                  value: formatTiaDaysSpan(focusedLog.retentionDays),
+                },
+              ]}
+            />
+          </>
+        ) : (
+          <>
+            <KpiMetricCard
+              lang={lang}
+              label={
                 currentBackend === 'mssql'
                   ? lang === 'ru'
-                    ? 'Журнал транзакций LDF'
-                    : 'SQL Transaction LDF'
+                    ? 'Объем архива (MDF + LDF)'
+                    : 'Total Archive (MDF + LDF)'
                   : lang === 'ru'
-                    ? 'Ресурс Flash'
-                    : 'Flash Lifespan',
-              value: currentBackend === 'mssql' ? `${result.sqlLdfGb.toFixed(2)} GB` : flashValueText,
-              tone:
-                currentBackend !== 'mssql' &&
-                result.flashLifeApplicable &&
-                result.estimatedFlashLifeYears < 3
+                    ? 'Суммарный объем архивов (SQLite)'
+                    : 'Total Archive Footprint (SQLite)'
+              }
+              value={primaryFootprint}
+              sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${config.storageSizeGb} GB · ${formatPlural(result.totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}${
+                maxFitDays
+                  ? lang === 'ru'
+                    ? ` · макс. ~${maxFitDays} дн.`
+                    : ` · fits ~${maxFitDays} d`
+                  : ''
+              }`}
+              status={
+                result.storageOccupancyPct > 90 || result.sqlExpressLimitExceeded
                   ? 'critical'
-                  : 'default',
-            },
-          ]}
-        />
+                  : result.storageOccupancyPct > 75 || result.warnings.length > 0
+                    ? 'warning'
+                    : 'safe'
+              }
+              copyText={primaryFootprint}
+            />
+
+            {/* Compact per-log breakdown inside the right KPI rail */}
+            {activeLogItems.length > 0 && (
+              <div className="workbench-panel p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                  <span>{lang === 'ru' ? 'Разбивка по журналам (клик для фокуса)' : 'Per-Log Summary (click to focus)'}</span>
+                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                    {lang === 'ru' ? 'Сегм. / Всего' : 'Seg / Total'}
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {activeLogItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedKpiLogId(item.id)}
+                      className="w-full py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded px-1 transition-colors cursor-pointer text-left"
+                    >
+                      <span className="font-mono font-medium text-slate-900 dark:text-slate-100 truncate">
+                        {item.name}
+                      </span>
+                      <span className="font-mono num-tabular shrink-0 flex items-center gap-1.5">
+                        <span className="text-[#00646E] dark:text-[#22C4D6] font-semibold">
+                          {item.sqliteSegmentMb} MB
+                        </span>
+                        <span className="text-slate-400">/</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          {formatCompactSize(item.totalLogMb)}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <KpiStatGrid
+              items={[
+                {
+                  label: lang === 'ru' ? 'Макс. сегмент (4 МБ шаг)' : 'Max Segment (4 MB step)',
+                  value: `${result.sqliteSegmentMb} MB`,
+                  tone: 'accent',
+                },
+                {
+                  label: lang === 'ru' ? 'Сегментов (макс/журнал)' : 'Segments (max/log)',
+                  value: `${result.totalSegments} / ${modelSpecs.maxSegmentsPerLog}`,
+                  tone: result.rule3SegmentsValid ? 'default' : 'critical',
+                },
+                {
+                  label: lang === 'ru' ? 'Лимит тегов модели' : 'Model Tag Limit',
+                  value: `${result.totalTags.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} / ${result.maxAllowedLoggingTags.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')}`,
+                  tone: result.totalTags > result.maxAllowedLoggingTags ? 'critical' : 'default',
+                },
+                {
+                  label:
+                    currentBackend === 'mssql'
+                      ? lang === 'ru'
+                        ? 'Журнал транзакций LDF'
+                        : 'SQL Transaction LDF'
+                      : lang === 'ru'
+                        ? 'Ресурс Flash'
+                        : 'Flash Lifespan',
+                  value: currentBackend === 'mssql' ? `${result.sqlLdfGb.toFixed(2)} GB` : flashValueText,
+                  tone:
+                    currentBackend !== 'mssql' &&
+                    result.flashLifeApplicable &&
+                    result.estimatedFlashLifeYears < 3
+                      ? 'critical'
+                      : 'default',
+                },
+              ]}
+            />
+          </>
+        )}
 
         <TrafficGauge
           rate={result.totalEntriesPerSec}
@@ -591,9 +861,19 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                   {lang === 'ru' ? 'Платформа WinCC Unified и параметры сегментов' : 'WinCC Unified Platform & Segment Parameters'}
                 </h2>
               </div>
-              <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
-                {lang === 'ru' ? `Лимит: ${modelSpecs.maxLoggingTags.toLocaleString('ru-RU')} тегов` : `Limit: ${modelSpecs.maxLoggingTags.toLocaleString('en-US')} tags`}
-              </span>
+              <button
+                type="button"
+                onClick={handleAutoTuneSegment}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 bg-[#E6F4F5] dark:bg-[#00646E]/25 text-[#00646E] dark:text-[#22C4D6] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                title={
+                  lang === 'ru'
+                    ? 'Автоматически подобрать длину сегмента под лимиты Siemens (3..400 сегментов)'
+                    : 'Auto-select optimal segment period within Siemens limits (3..400 segments)'
+                }
+              >
+                <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'ru' ? 'Автоподбор сегмента' : 'Auto-tune segment'}</span>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -699,23 +979,48 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               </div>
             )}
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <NumericInput
-                label={lang === 'ru' ? 'Глубина архива' : 'Retention period'}
-                value={config.retentionDays}
-                min={1}
-                integer
-                unit={lang === 'ru' ? 'дн' : 'd'}
-                onChange={(val) => setConfig((prev) => ({ ...prev, retentionDays: val }))}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <NumericInput
+                  id="unified-retention-days"
+                  label={lang === 'ru' ? 'Глубина архива (Log time period)' : 'Retention period (Log time period)'}
+                  value={config.retentionDays}
+                  min={1}
+                  integer
+                  unit={lang === 'ru' ? 'дн' : 'd'}
+                  helperText={`TIA: ${formatTiaDaysSpan(config.retentionDays)}`}
+                  onChange={(val) => setConfig((prev) => ({ ...prev, retentionDays: val }))}
+                />
+                <div className="flex flex-wrap gap-1">
+                  {RETENTION_PRESETS.map((p) => (
+                    <button
+                      key={p.days}
+                      type="button"
+                      onClick={() => setConfig((prev) => ({ ...prev, retentionDays: p.days }))}
+                      className={`min-h-[26px] px-2 py-0.5 rounded text-[11px] font-mono num-tabular border cursor-pointer ${
+                        config.retentionDays === p.days
+                          ? 'border-[#00646E] bg-[#00646E] text-white'
+                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {lang === 'ru' ? p.labelRu : p.labelEn}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <SegmentDurationInput
+                id="unified-segment-duration"
+                label={lang === 'ru' ? 'Длина 1 сегмента (Segment time period)' : 'Segment period (Segment time period)'}
+                hours={config.segmentHours}
+                onChangeHours={(nextHours) => setConfig((prev) => ({ ...prev, segmentHours: nextHours }))}
+                lang={lang}
+                showPresets
+                showTiaFormat
               />
-              <NumericInput
-                label={lang === 'ru' ? 'Длина сегмента' : 'Segment period'}
-                value={config.segmentHours}
-                min={1}
-                integer
-                unit={lang === 'ru' ? 'ч' : 'h'}
-                onChange={(val) => setConfig((prev) => ({ ...prev, segmentHours: val }))}
-              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
               <NumericInput
                 label={lang === 'ru' ? 'Байт на запись' : 'Bytes / entry'}
                 value={config.perEntryBytes}
@@ -736,12 +1041,26 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             </div>
           </section>
 
-          {/* 2. Storage Medium */}
+          {/* 2. Per-Log TIA Portal Specification Table */}
+          <UnifiedLogSpecTable
+            lang={lang}
+            logItems={result.logItems}
+            storageBackend={currentBackend}
+            maxSegmentsPerLog={modelSpecs.maxSegmentsPerLog}
+            sqlLdfGb={result.sqlLdfGb}
+            totalStorageUsedMb={result.totalStorageUsedMb}
+            storageOccupancyPct={result.storageOccupancyPct}
+            mountPath={mountPath}
+            onCopyToast={() => onShowToast?.(t.toastCopied, 'success')}
+          />
+
+          {/* 3. Storage Medium */}
           <StorageMediumSection
             lang={lang}
             platform="unified"
             isPcRt={modelSpecs.isPcRt}
             isBasicPanel={modelSpecs.isBasic}
+            isMssql={currentBackend === 'mssql'}
             storageMedium={config.storageMedium}
             storageSizeGb={config.storageSizeGb}
             nandClass={config.nandClass || 'slc'}
@@ -757,11 +1076,13 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             onChangeNandClass={(nand) => setConfig((prev) => ({ ...prev, nandClass: nand }))}
           />
 
-          {/* 3. Multi-Log Manager */}
+          {/* 4. Multi-Log Manager */}
           <UnifiedLogManager
             lang={lang}
             dataLogs={dataLogs}
             alarmLogs={alarmLogs}
+            calculatedLogs={result.logItems}
+            alarmTagSummaryByLog={alarmTagSummaryByLog}
             defaultRetentionDays={config.retentionDays}
             defaultSegmentHours={config.segmentHours}
             includeAudit={config.includeAudit}
@@ -771,9 +1092,10 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             onChangeAudit={(include, entries) =>
               setConfig((prev) => ({ ...prev, includeAudit: include, auditEntriesPerDay: entries }))
             }
+            onResetAllOverrides={handleResetLogOverrides}
           />
 
-          {/* 4. Tags & Alarms Table Workbench */}
+          {/* 5. Tags & Alarms Table Workbench */}
           <section className="workbench-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold">
@@ -842,7 +1164,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                       <button
                         type="button"
                         onClick={() => setConfirmState({ open: true, kind: 'clear_tags' })}
-                        className="min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 dark:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                       >
                         {lang === 'ru' ? 'Очистить' : 'Clear'}
                       </button>
@@ -852,11 +1174,18 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                   <>
                     <button
                       type="button"
-                      onClick={() => setIsBulkAlarmModalOpen(true)}
-                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      onClick={handleAddSingleAlarm}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#00646E] hover:bg-[#004F57] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" aria-hidden="true" />
-                      <span>{lang === 'ru' ? 'Добавить тревоги' : 'Add alarms'}</span>
+                      <span>{lang === 'ru' ? 'Добавить 1' : 'Add 1'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsBulkAlarmModalOpen(true)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer"
+                    >
+                      {lang === 'ru' ? 'Группа +N' : 'Bulk +N'}
                     </button>
                     <ExportTiaDropdown
                       lang={lang}
@@ -868,7 +1197,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                       <button
                         type="button"
                         onClick={() => setConfirmState({ open: true, kind: 'clear_alarms' })}
-                        className="min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 dark:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                       >
                         {lang === 'ru' ? 'Очистить' : 'Clear'}
                       </button>
@@ -969,7 +1298,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               />
             ) : (
               <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs">
+                <table className="w-full text-left text-xs min-w-[600px]">
                   <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                     <tr>
                       <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Имя сигнала' : 'Alarm Signal'}</th>
@@ -985,18 +1314,51 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                       <tr>
                         <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-600 dark:text-slate-400">
                           {lang === 'ru'
-                            ? 'Детальные сигналы тревог не заданы. Объем тревог рассчитывается по суточным лимитам журналов.'
-                            : 'No detailed alarm tags defined. Alarm volume uses daily log defaults.'}
+                            ? 'Детальные сигналы тревог не заданы. Объем тревог рассчитывается по базовым значениям журналов.'
+                            : 'No detailed alarm tags defined. Alarm volume uses base daily log rates.'}
                         </td>
                       </tr>
                     ) : (
                       alarmTags.map((at) => (
                         <tr key={at.id}>
-                          <td className="px-3 py-2 font-mono font-medium text-slate-900 dark:text-slate-100">
-                            {at.name}
+                          <td className="px-3 py-2 min-w-[160px]">
+                            <input
+                              type="text"
+                              value={at.name}
+                              aria-label={lang === 'ru' ? 'Имя тревоги' : 'Alarm name'}
+                              onChange={(e) =>
+                                setConfig((prev) => ({
+                                  ...prev,
+                                  alarmTags: (prev.alarmTags || []).map((item) =>
+                                    item.id === at.id ? { ...item, name: e.target.value } : item
+                                  ),
+                                }))
+                              }
+                              className="w-full min-h-[34px] px-2 py-1 font-mono text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
+                            />
                           </td>
-                          <td className="px-3 py-2">{at.alarmClass}</td>
                           <td className="px-3 py-2 w-28">
+                            <select
+                              value={at.alarmClass}
+                              aria-label={lang === 'ru' ? 'Класс тревоги' : 'Alarm class'}
+                              onChange={(e) =>
+                                setConfig((prev) => ({
+                                  ...prev,
+                                  alarmTags: (prev.alarmTags || []).map((item) =>
+                                    item.id === at.id
+                                      ? { ...item, alarmClass: e.target.value as UnifiedAlarmTag['alarmClass'] }
+                                      : item
+                                  ),
+                                }))
+                              }
+                              className="w-full min-h-[34px] px-1.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524]"
+                            >
+                              <option value="Alarm">Alarm</option>
+                              <option value="Warning">Warning</option>
+                              <option value="Event">Event</option>
+                            </select>
+                          </td>
+                          <td className="px-3 py-2 w-24">
                             <NumericInput
                               compact
                               ariaLabel={lang === 'ru' ? 'Событий в сутки' : 'Events per day'}
@@ -1029,8 +1391,26 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                               }
                             />
                           </td>
-                          <td className="px-3 py-2 font-mono text-slate-700 dark:text-slate-300">
-                            {alarmLogs.find((l) => l.id === at.alarmLogId)?.name || alarmLogs[0]?.name || 'Alarms_log'}
+                          <td className="px-3 py-2 w-36">
+                            <select
+                              value={at.alarmLogId || alarmLogs[0]?.id || ''}
+                              aria-label={lang === 'ru' ? 'Журнал тревог' : 'Alarm log'}
+                              onChange={(e) =>
+                                setConfig((prev) => ({
+                                  ...prev,
+                                  alarmTags: (prev.alarmTags || []).map((item) =>
+                                    item.id === at.id ? { ...item, alarmLogId: e.target.value } : item
+                                  ),
+                                }))
+                              }
+                              className="w-full min-h-[34px] px-1.5 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524]"
+                            >
+                              {alarmLogs.map((al) => (
+                                <option key={al.id} value={al.id}>
+                                  {al.name}
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td className="px-3 py-2 text-right">
                             <button
@@ -1042,7 +1422,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                                 }))
                               }
                               aria-label={lang === 'ru' ? `Удалить ${at.name}` : `Delete ${at.name}`}
-                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 dark:hover:text-red-400 cursor-pointer"
+                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
