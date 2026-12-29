@@ -287,10 +287,10 @@ function acquisitionCells(tag: ExportTag, platform: 'unified' | 'comfort' | 'pro
   const effective = effectiveCycleSec(tag.cycleSec || 1, tag.cycleFactor);
   // A change can only be noticed when the value is read often enough
   const slowest = tag.mode === 'cyclic' ? effective : Math.min(1, effective);
-  // WinCC Unified has no "Cyclic continuous": TIA Portal V19 stops reading the row at it
-  const cyclic = platform === 'unified' ? 'Cyclic in operation' : 'Cyclic continuous';
+  // TIA Portal V19 does not know "Cyclic continuous" and stops reading the row at it
+  const cyclic = 'Cyclic in operation';
   const original = tag.tia?.['Acquisition mode'];
-  const mode = platform === 'unified' && original === 'Cyclic continuous' ? cyclic : original;
+  const mode = original === 'Cyclic continuous' ? cyclic : original;
   const cycle = tag.tia?.['Acquisition cycle'];
   const originalSec = parseCycle(cycle);
   return {
@@ -323,8 +323,8 @@ function hmiTagRow(params: {
   // TIA Portal rejects a PLC tag without a connection; the address stays in "Logging Config"
   const isPlcTag = Boolean(tag.processTag) && cells.Connection !== NO_VALUE;
   const plcType = plcDataType(tag, 'DataType');
-  // The text type of WinCC Unified itself is WString, String exists only in the PLC
-  const hmiType = (type: string) => (platform === 'unified' && type === 'String' ? 'WString' : type);
+  // The text type of HMI devices is WString, String exists only in the PLC
+  const hmiType = (type: string) => (type === 'String' ? 'WString' : type);
   const dataType = isPlcTag ? plcType : hmiType(plcType);
   cells.Name = name;
   cells['PLC tag'] = isPlcTag ? tag.processTag : NO_VALUE;
@@ -333,6 +333,9 @@ function hmiTagRow(params: {
   cells.Length = tia.Length !== undefined && tia.DataType === dataType
     ? tia.Length
     : TIA_TYPE_LENGTH[tag.dataType];
+  // Floating point tags are always IEEE754, TIA Portal warns about any other coding
+  if (/^l?real$/i.test(dataType)) cells.Coding = 'IEEE754';
+  else if (cells.Coding === 'IEEE754') cells.Coding = TIA_DEFAULT_CELLS.Coding;
   cells['Acquisition mode'] = acquisition.mode;
   cells['Acquisition cycle'] = acquisition.cycle;
 

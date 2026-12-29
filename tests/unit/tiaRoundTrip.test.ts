@@ -14,7 +14,7 @@ import {
   parseSpreadsheetBuffer,
   resolveImportedLogs,
 } from '../../src/lib/tagImporter';
-import type { MasterLoggingTag, UnifiedTag } from '../../src/lib/types';
+import type { ComfortTag, MasterLoggingTag, UnifiedTag } from '../../src/lib/types';
 
 type Cells = Record<string, string | number | boolean>;
 
@@ -323,6 +323,37 @@ describe('TIA Portal round trip', () => {
     });
     // Tags that came from a Comfort Panel project
     expect(await row({ ...plain, tia: { 'Acquisition mode': 'Cyclic continuous' } })).toMatchObject({
+      'Acquisition mode': 'Cyclic in operation',
+    });
+  });
+
+  it('writes only values that Comfort Panels accept on import', async () => {
+    const comfortTag: ComfortTag = {
+      id: 'c',
+      name: 'Text',
+      description: 'Text',
+      mode: 'cyclic',
+      cycleSec: 10,
+      entriesPerSec: 0.1,
+      count: 1,
+      dataType: 'String',
+    };
+    const rows = readSheet(
+      await generateTiaPortalXlsx('comfort', [
+        comfortTag,
+        { ...comfortTag, id: 'd', name: 'Old', dataType: 'Real', tia: { 'Acquisition mode': 'Cyclic continuous' } },
+      ]),
+      'Hmi Tags'
+    );
+    expect(rows[0]).toMatchObject({
+      DataType: 'WString',
+      Coding: 'Binary',
+      'Acquisition mode': 'Cyclic in operation',
+      'Acquisition cycle': '10 s',
+    });
+    expect(rows[1]).toMatchObject({
+      DataType: 'Real',
+      Coding: 'IEEE754',
       'Acquisition mode': 'Cyclic in operation',
     });
   });
