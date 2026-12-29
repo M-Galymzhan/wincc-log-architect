@@ -295,7 +295,7 @@ export function createDefaultMasterTags(lang: Language): MasterLoggingTag[] {
       cycleSec: 1,
       cycleFactor: 1,
       limitScope: 'greater_or_equal',
-      highLimit: 85,
+      lowLimit: 85,
       useTagLimits: true,
       smoothingMode: 'value',
       smoothingDelta: 0.5,

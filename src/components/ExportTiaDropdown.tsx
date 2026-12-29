@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Download, ChevronDown, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
+import { Download, ChevronDown, FileCode2, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { Language } from '../lib/types';
 import { translations } from '../lib/i18n';
 import type { TiaXlsxExportOptions } from '../lib/tiaExporter';
@@ -20,6 +20,8 @@ function readSavedConnection(): string {
 interface ExportTiaDropdownProps {
   onExportXlsx: (options?: TiaXlsxExportOptions) => void | Promise<void>;
   onExportCsv: () => void;
+  /** Opens the TIA Openness script window; only WinCC Unified has it. */
+  onOpenScript?: () => void;
   lang: Language;
   themeColor?: 'emerald' | 'amber' | 'cyan' | 'blue';
   buttonLabel?: string;
@@ -33,6 +35,7 @@ interface ExportTiaDropdownProps {
 export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
   onExportXlsx,
   onExportCsv,
+  onOpenScript,
   lang,
   themeColor = 'cyan',
   buttonLabel,
@@ -203,6 +206,35 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
                 </p>
               </div>
             </button>
+
+            {onOpenScript && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsOpen(false);
+                  onOpenScript();
+                }}
+                className="w-full flex items-start gap-2.5 p-2.5 rounded-md text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-md bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] flex items-center justify-center shrink-0 mt-0.5">
+                  <FileCode2 className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {t.exportTiaScriptLabel}
+                    </span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
+                      V19
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
+                    {t.exportTiaScriptDesc}
+                  </p>
+                </div>
+              </button>
+            )}
 
             <button
               type="button"

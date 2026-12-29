@@ -244,6 +244,19 @@ def check_exchange(browser) -> None:
         download.value.save_as(path)
         rows = page.locator("tbody tr").count()
 
+        page.get_by_role("button", name="Экспорт TIA").first.click()
+        page.get_by_role("menuitem", name=re.compile("Скрипт для TIA Portal")).click()
+        dialog = page.get_by_role("dialog")
+        with page.expect_download() as download:
+            dialog.get_by_role("button", name=re.compile("Скачать скрипт")).click()
+        script = Path(tempfile.mkdtemp()) / "logs.ps1"
+        download.value.save_as(script)
+        body = script.read_bytes()
+        check(download.value.suggested_filename == "WinCC_Logs_TIA_V19.ps1", "TIA Openness script name", download.value.suggested_filename)
+        check(body.startswith(b"\xef\xbb\xbf#") and b'"Trend_Logs"' in body, "TIA Openness script holds the logs and a BOM")
+        check(dialog.count() == 1, "instructions stay open after the download")
+        page.keyboard.press("Escape")
+
         page.get_by_role("button", name="Очистить").first.click()
         page.get_by_role("dialog").get_by_role("button", name="Очистить").click()
         page.get_by_role("button", name="Импорт TIA").click()

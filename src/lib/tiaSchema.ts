@@ -1,4 +1,4 @@
-import type { TagDataType, TiaSourceAttributes } from './types';
+import type { MasterLoggingTag, TagDataType, TiaSourceAttributes } from './types';
 
 /** Column layout of the "Hmi Tags" sheet that TIA Portal exports for WinCC Unified devices. */
 export const TIA_HMI_TAGS_HEADERS = [
@@ -175,6 +175,7 @@ export function parseDataTypeString(val: unknown): TagDataType {
   return 'Real';
 }
 
+/** TIA Portal V19 rejects "T1min" in a Unified project; longer logging cycles use a factor of T10s. */
 const STANDARD_CYCLES: Record<'unified' | 'comfort', [number, string][]> = {
   unified: [
     [0.1, 'T100ms'],
@@ -184,11 +185,6 @@ const STANDARD_CYCLES: Record<'unified' | 'comfort', [number, string][]> = {
     [2, 'T2s'],
     [5, 'T5s'],
     [10, 'T10s'],
-    [60, 'T1min'],
-    [300, 'T5min'],
-    [600, 'T10min'],
-    [3600, 'T1h'],
-    [86400, 'T1d'],
   ],
   comfort: [
     [0.1, '100 ms'],
@@ -220,6 +216,43 @@ export function standardAcquisitionCycle(
     if (seconds <= wanted + 1e-9) result = label;
   }
   return result;
+}
+
+type Limits = Pick<MasterLoggingTag, 'limitScope' | 'lowLimit' | 'highLimit'>;
+
+/**
+ * TIA Portal compares "greater" with the low limit and "less" with the high one, the other field
+ * is disabled. Projects saved before 3.3.0 may hold the value in the opposite field.
+ */
+export function getLowLimit(tag: Limits): number | undefined {
+  if (tag.limitScope?.startsWith('less')) return undefined;
+  return tag.lowLimit ?? (tag.limitScope?.startsWith('greater') ? tag.highLimit : undefined);
+}
+
+export function getHighLimit(tag: Limits): number | undefined {
+  if (tag.limitScope?.startsWith('greater')) return undefined;
+  return tag.highLimit ?? (tag.limitScope?.startsWith('less') ? tag.lowLimit : undefined);
+}
+
+/** Shortest cycle a logging tag accepts; T100ms and T250ms are for acquisition only. */
+const MIN_LOGGING_CYCLE_SEC = 0.5;
+
+/** Logging cycle as TIA Portal stores it: a cycle of the project and a whole factor. */
+export function tiaLoggingCycle(
+  cycleSec: number,
+  cycleFactor = 1
+): { cycle: string; factor: number; rounded?: true } {
+  const cycles = STANDARD_CYCLES.unified.filter(([seconds]) => seconds >= MIN_LOGGING_CYCLE_SEC);
+  const own = cycles.find(([seconds]) => Math.abs(seconds - cycleSec) < 1e-9);
+  if (own && Number.isInteger(cycleFactor) && cycleFactor >= 1) return { cycle: own[1], factor: cycleFactor };
+  const total = Math.max(cycles[0][0], cycleSec * Math.max(1, cycleFactor) || 1);
+  for (let i = cycles.length - 1; i >= 0; i--) {
+    const factor = total / cycles[i][0];
+    if (factor >= 1 - 1e-9 && Math.abs(factor - Math.round(factor)) < 1e-6) {
+      return { cycle: cycles[i][1], factor: Math.round(factor) };
+    }
+  }
+  return { cycle: cycles[0][1], factor: Math.round(total / cycles[0][0]), rounded: true };
 }
 
 const UNITS: [RegExp, number][] = [

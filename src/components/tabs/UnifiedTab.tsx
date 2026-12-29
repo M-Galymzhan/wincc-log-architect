@@ -38,6 +38,7 @@ import { BulkAddAlarmModal } from '../BulkAddAlarmModal';
 import { ConfirmModal } from '../ConfirmModal';
 import { ImportTagsModal } from '../ImportTagsModal';
 import { ExportTiaDropdown } from '../ExportTiaDropdown';
+import { OpennessScriptModal } from '../OpennessScriptModal';
 import { NumericInput } from '../ui/NumericInput';
 import { SegmentDurationInput } from '../ui/SegmentDurationInput';
 import { WorkbenchLayout } from '../workbench/WorkbenchLayout';
@@ -135,6 +136,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
     const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
     const [isBulkAlarmModalOpen, setIsBulkAlarmModalOpen] = useState(false);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+    const [isScriptModalOpen, setIsScriptModalOpen] = useState(false);
     const [confirmState, setConfirmState] = useState<{
       open: boolean;
       kind: 'clear_tags' | 'clear_alarms';
@@ -1211,6 +1213,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                       lang={lang}
                       onExportXlsx={handleExportDataXlsx}
                       onExportCsv={handleExportDataCsv}
+                      onOpenScript={() => setIsScriptModalOpen(true)}
                     />
                     {tags.length > 0 && (
                       <button
@@ -1410,6 +1413,20 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           tab="unified"
           lang={lang}
         />
+
+        {isScriptModalOpen && (
+          <OpennessScriptModal
+            isOpen
+            onClose={() => setIsScriptModalOpen(false)}
+            tags={tags}
+            config={config}
+            logItems={result.logItems}
+            lang={lang}
+            onDownloaded={() =>
+              onShowToast(lang === 'ru' ? 'Скрипт для TIA Portal скачан' : 'TIA Portal script downloaded', 'success')
+            }
+          />
+        )}
 
         <ConfirmModal
           isOpen={confirmState.open}

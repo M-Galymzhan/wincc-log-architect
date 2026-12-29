@@ -20,6 +20,7 @@ import {
   checkTagCompatibility,
 } from '../../lib/calculator/smoothingEngine';
 import { translations } from '../../lib/i18n';
+import { getHighLimit, getLowLimit } from '../../lib/tiaSchema';
 import type { ProjectContextValue } from '../../hooks/useProjectStore';
 import { ImportTagsModal } from '../ImportTagsModal';
 import { BulkAddModal } from '../BulkAddModal';
@@ -1003,19 +1004,19 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                     <span>{lang === 'ru' ? 'Брать пределы из тега HMI' : 'Use the limits of the HMI tag'}</span>
                   </label>
                   <div className="grid grid-cols-2 gap-3">
-                    {!editingTag.limitScope.startsWith('greater') && (
-                      <NumericInput
-                        compact
-                        label={lang === 'ru' ? 'Нижний предел' : 'Low limit'}
-                        value={editingTag.lowLimit ?? 0}
-                        onChange={(val) => handleUpdateTag(editingTag.id, { lowLimit: val })}
-                      />
-                    )}
                     {!editingTag.limitScope.startsWith('less') && (
                       <NumericInput
                         compact
+                        label={lang === 'ru' ? 'Нижний предел' : 'Low limit'}
+                        value={getLowLimit(editingTag) ?? 0}
+                        onChange={(val) => handleUpdateTag(editingTag.id, { lowLimit: val })}
+                      />
+                    )}
+                    {!editingTag.limitScope.startsWith('greater') && (
+                      <NumericInput
+                        compact
                         label={lang === 'ru' ? 'Верхний предел' : 'High limit'}
-                        value={editingTag.highLimit ?? 0}
+                        value={getHighLimit(editingTag) ?? 0}
                         onChange={(val) => handleUpdateTag(editingTag.id, { highLimit: val })}
                       />
                     )}

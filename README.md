@@ -3,7 +3,7 @@
 Инженерный калькулятор архивов, ресурса флеш-памяти, нагрузки сети и таблиц тегов для **Siemens TIA Portal (V14-V21+)** и **SIMATIC WinCC V7/V8**.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.2.5-00646E?style=for-the-badge" alt="Version 3.2.5" />
+  <img src="https://img.shields.io/badge/Version-3.3.0-00646E?style=for-the-badge" alt="Version 3.3.0" />
   <img src="https://img.shields.io/badge/Next.js-16.5-black?style=for-the-badge&logo=next.js" alt="Next.js" />
   <img src="https://img.shields.io/badge/React-19.3-blue?style=for-the-badge&logo=react" alt="React" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-4-38B2AC?style=for-the-badge&logo=tailwind-css" alt="Tailwind CSS" />
@@ -13,7 +13,7 @@
 
 Рабочая версия: https://wincc-log-architect.vercel.app
 
-## Возможности (v3.2.5)
+## Возможности (v3.3.0)
 
 ### 1. WinCC Unified (Basic, Comfort MTP700-2200 и PC Runtime)
 - Модели: **Unified Basic MTP400-1200** (50 тегов, 10 журналов, журнал и сегмент до 50 МБ, только USB), **Unified Comfort MTP700-2200** (5000 тегов, 50 журналов, цикл от 500 мс) и **PC Runtime**.
@@ -34,6 +34,7 @@
 - Единая таблица тегов: сглаживание, пределы, агрегация, триггеры, проверка совместимости платформ.
 - Импорт `.xlsx`, `.xls`, `.csv`. Листы `Hmi Tags` и `Logging Config` объединяются по имени тега.
 - Экспорт сохраняет данные импортированных тегов: соединение, тип ПЛК, путь, масштабирование, пределы, комментарии на языке проекта.
+- **Скрипт для TIA Portal V19** (WinCC Unified): через TIA Openness создаёт в открытом проекте журналы, сегменты и теги архивации. Существующее не меняет, при ошибке откатывает изменения, проект не сохраняет. Проверен на MTP1000 Unified Comfort.
 - Поиск, фильтры, массовое редактирование, таблицы на тысячи строк, **Undo/Redo** (`Ctrl+Z` / `Ctrl+Y`).
 
 ### 5. Работа на площадке
@@ -86,6 +87,7 @@ python scripts/e2e_audit.py
 
 ## История версий
 
+- **v3.3.0** (2026-12-30): Скрипт TIA Openness для WinCC Unified: журналы, сегменты и теги архивации создаются в проекте TIA Portal V19 без ручного ввода. Исправлено по проверке в TIA: в Excel для Unified больше нет цикла `T1min`, которого V19 не знает; для условия «больше» задаётся нижний предел, для «меньше» верхний.
 - **v3.2.5** (2026-12-29): TP1500 Comfort Outdoor считается с пределом 20 000 записей на журнал вместо 50 000. Professional предупреждает, если сегмент `.mdf` больше рекомендованных Siemens 2 ГБ.
 - **v3.2.4** (2026-12-29): Старые английские адреса вида `/?lang=en`, которые ещё показывают поисковики, открывают английскую версию, а не русскую.
 - **v3.2.3** (2026-12-29): Экспорт для панелей Comfort проверен импортом в TIA Portal V19 (TP700 Comfort). Исправлены режим опроса, тип текста и кодировка чисел с плавающей точкой: раньше TIA теряла цикл тега, а текстовый тег становился `Real`.

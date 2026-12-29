@@ -138,7 +138,7 @@ type Cell = string | number;
 type AnyTag = UnifiedTag | ComfortTag | ProfessionalTag | MasterLoggingTag;
 
 /** One tag of any platform in the form both exports work with. */
-interface ExportTag {
+export interface ExportTag {
   name: string;
   keepName: boolean;
   description: string;
@@ -180,7 +180,7 @@ const FALLBACK_NAMES: Record<ActiveTab, string> = {
   master_tags: 'Master_Tag',
 };
 
-function toExportTag(
+export function toExportTag(
   tab: ActiveTab,
   tag: AnyTag,
   index: number,

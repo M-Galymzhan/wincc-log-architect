@@ -91,6 +91,11 @@ const ROUTE_DATA: Record<Language, Record<ActiveTab | 'home', RouteSeoConfig>> =
           answer:
             'Unified Comfort: до 5000 архивных тегов и до 50 журналов. Unified Basic: 50 тегов, 10 журналов, журнал и сегмент до 50 МБ. Минимальный цикл 500 мс. До TIA Portal V17 в журнале было не больше 500 000 записей, с V18 это ограничение снято.',
         },
+        {
+          question: 'Как создать журналы и теги архивации в TIA Portal V19 без ручного ввода?',
+          answer:
+            'На вкладке WinCC Unified выберите «Экспорт TIA», затем «Скрипт для TIA Portal». Скрипт PowerShell через TIA Openness создаёт в открытом проекте журналы, сегменты и теги архивации из расчёта. Существующее он не меняет, при ошибке отменяет изменения и сам проект не сохраняет. Проверено в TIA Portal V19 на MTP1000 Unified Comfort.',
+        },
       ],
     },
     comfort: {
@@ -272,6 +277,11 @@ const ROUTE_DATA: Record<Language, Record<ActiveTab | 'home', RouteSeoConfig>> =
           question: 'What are the tag and segment caps on Unified Comfort Panels?',
           answer:
             'Unified Comfort: up to 5,000 logging tags and 50 logs. Unified Basic: 50 tags, 10 logs, and at most 50 MB per log and segment. The shortest cycle is 500 ms. Up to TIA Portal V17 a log held at most 500,000 entries; V18 removed that limit.',
+        },
+        {
+          question: 'How do I create logs and logging tags in TIA Portal V19 without typing them in?',
+          answer:
+            'On the WinCC Unified tab choose Export TIA, then TIA Portal Script. The PowerShell script uses TIA Openness to create the calculated logs, segments, and logging tags in the open project. It leaves existing objects unchanged, rolls back on an error, and does not save the project. Checked in TIA Portal V19 on MTP1000 Unified Comfort.',
         },
       ],
     },

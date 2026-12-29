@@ -48,6 +48,8 @@ export interface TranslationDictionary {
   exportTiaXlsxLabel: string;
   exportTiaXlsxBadge: string;
   exportTiaXlsxDesc: string;
+  exportTiaScriptLabel: string;
+  exportTiaScriptDesc: string;
   exportTiaCsvLabel: string;
   exportTiaCsvBadge: string;
   exportTiaCsvDesc: string;
@@ -238,6 +240,8 @@ export const translations: Record<Language, TranslationDictionary> = {
     exportTiaXlsxLabel: 'Excel для TIA Portal (.xlsx)',
     exportTiaXlsxBadge: 'Рекомендуется',
     exportTiaXlsxDesc: 'Листы Hmi Tags, Substitute Value Usage и Logging Config (для обратного импорта)',
+    exportTiaScriptLabel: 'Скрипт для TIA Portal (.ps1)',
+    exportTiaScriptDesc: 'Создаёт журналы, сегменты и теги архивации в открытом проекте',
     exportTiaCsvLabel: 'Таблица CSV (UTF-8 BOM)',
     exportTiaCsvBadge: 'CSV',
     exportTiaCsvDesc: 'Все параметры архивации, разделитель точка с запятой',
@@ -426,6 +430,8 @@ export const translations: Record<Language, TranslationDictionary> = {
     exportTiaXlsxLabel: 'TIA Portal Excel (.xlsx)',
     exportTiaXlsxBadge: 'Recommended',
     exportTiaXlsxDesc: 'Sheets Hmi Tags, Substitute Value Usage, and Logging Config (for re-import)',
+    exportTiaScriptLabel: 'TIA Portal Script (.ps1)',
+    exportTiaScriptDesc: 'Creates logs, segments and logging tags in the open project',
     exportTiaCsvLabel: 'CSV Table (UTF-8 BOM)',
     exportTiaCsvBadge: 'CSV',
     exportTiaCsvDesc: 'All logging parameters, semicolon-delimited',
