@@ -34,14 +34,12 @@ const nextConfig: NextConfig = {
     agentUpgrade: false,
   },
   async redirects() {
-    return [
-      { source: '/', destination: '/ru', permanent: true },
-      ...['unified', 'comfort', 'professional', 'master-tags'].map((route) => ({
-        source: `/${route}`,
-        destination: `/ru/${route}`,
-        permanent: true,
-      })),
-    ];
+    // Before v3.0.0 the English version was "?lang=en", and search engines still show such addresses
+    const english = [{ type: 'query' as const, key: 'lang', value: 'en' }];
+    return ['', '/unified', '/comfort', '/professional', '/master-tags'].flatMap((route) => [
+      { source: route || '/', has: english, destination: `/en${route}`, permanent: true },
+      { source: route || '/', destination: `/ru${route}`, permanent: true },
+    ]);
   },
   async headers() {
     return [

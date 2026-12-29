@@ -78,6 +78,10 @@ def check_static(browser) -> None:
         target = f"/ru{source if source != '/' else ''}"
         location = response.headers.get("location", "")
         check(response.status == 308 and location.endswith(target), f"redirect {source}", f"{response.status} {location}")
+        # Addresses of the English version before v3.0.0
+        old = request.get(f"{BASE_URL}{source}?lang=en", max_redirects=0)
+        path = old.headers.get("location", "").split("?")[0]
+        check(old.status == 308 and path.endswith(target.replace("/ru", "/en", 1)), f"redirect {source}?lang=en", path)
     for path in ("/nowhere", "/ru/nowhere", "/de/unified"):
         response = request.get(f"{BASE_URL}{path}", max_redirects=0)
         check(response.status == 404 and 'href="/ru"' in response.text(), f"404 page {path}", str(response.status))
