@@ -317,7 +317,11 @@ def check_master(browser) -> None:
         open_page(page, "/ru/master-tags")
         page.get_by_role("button", name=re.compile("Редактировать MainBearing1")).click()
         drawer = page.get_by_role("dialog")
-        check(drawer.get_by_label("Верхний предел").input_value() == "85", "limits can be edited")
+        # TIA Portal compares "greater" with the low limit and "less" with the high one
+        low, high = drawer.get_by_label("Нижний предел"), drawer.get_by_label("Верхний предел")
+        check(low.count() == 1 and low.input_value() == "85" and high.count() == 0, "\"greater\" uses the low limit")
+        drawer.get_by_label("Фильтр пределов").select_option("less")
+        check(high.count() == 1 and low.count() == 0, "\"less\" uses the high limit")
         drawer.get_by_label("Режим архивирования").select_option("ondemand")
         check(drawer.get_by_label("Бит триггера").count() == 1, "trigger settings")
         page.screenshot(path=ARTIFACT_DIR / "master_inspector.png")
