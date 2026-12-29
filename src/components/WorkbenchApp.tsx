@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useMemo, useState, useEffect, useCallback, useSyncExternalStore } from 'react';
+import React, { useMemo, useState, useCallback, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { ActiveTab, Language, MasterLoggingTag, Theme } from '../lib/types';
+import { ActiveTab, Language, MasterLoggingTag, ProjectState, Theme } from '../lib/types';
 import { useProjectStore } from '../hooks/useProjectStore';
+import { APP_VERSION } from '../lib/version';
+import { LimitSourcesPanel } from './workbench/LimitSourcesPanel';
 import { calculateUnified } from '../lib/calculator/unifiedEngine';
 import { calculateComfort } from '../lib/calculator/comfortEngine';
 import { calculateProfessional } from '../lib/calculator/professionalEngine';
@@ -117,10 +119,12 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
     setProTags,
     setProConfig,
     setMasterTags,
-    replaceProject,
+    updateProject,
     exportProjectJson,
     importProjectJson,
     toasts,
+    revision,
+    undoRevision,
     addToast,
     removeToast,
   } = useProjectStore();
@@ -131,22 +135,6 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
   const [isCheatSheetOpen, setIsCheatSheetOpen] = useState(false);
   const [isPresetsOpen, setIsPresetsOpen] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
-
-  // Sync document language attribute cleanly on route changes
-  useEffect(() => {
-    if (typeof document !== 'undefined') {
-      document.documentElement.lang = lang;
-    }
-  }, [lang]);
-
-  // Register offline-capable PWA Service Worker
-  useEffect(() => {
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {
-        // Ignore registration errors in restricted browsing modes
-      });
-    }
-  }, []);
 
   const handleToggleTheme = useCallback(() => {
     const next: Theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
@@ -174,155 +162,128 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
 
   const handleSelectPreset = useCallback(
     (preset: IndustryPreset) => {
-      if (activeTab === 'unified') {
-        setUnifiedTags(getPresetUnifiedTags(preset, lang));
-        if (preset.enableAudit) {
-          setUnifiedConfig((prev) => ({
-            ...prev,
-            includeAudit: true,
-            auditEntriesPerDay: Math.max(prev.auditEntriesPerDay || 0, 200),
-          }));
-        }
-      } else if (activeTab === 'comfort') {
-        setComfortTags(getPresetComfortTags(preset, lang));
-        if (preset.enableAudit) {
-          setComfortConfig((prev) => ({
-            ...prev,
-            includeAudit: true,
-            auditEntriesPerDay: Math.max(prev.auditEntriesPerDay || 0, 200),
-          }));
-        }
-      } else if (activeTab === 'professional') {
-        setProTags(getPresetProTags(preset, lang));
-        if (preset.enableAudit) {
-          setProConfig((prev) => ({
-            ...prev,
-            includeAudit: true,
-            auditEntriesPerDay: Math.max(prev.auditEntriesPerDay || 0, 200),
-          }));
-        }
-      } else {
-        setMasterTags(getPresetMasterTags(preset, lang));
-      }
+      const withAudit = <T extends { includeAudit?: boolean; auditEntriesPerDay?: number }>(config: T): T =>
+        preset.enableAudit
+          ? {
+              ...config,
+              includeAudit: true,
+              auditEntriesPerDay: Math.max(config.auditEntriesPerDay || 0, 200),
+            }
+          : config;
 
-      addToast(
-        lang === 'ru'
-          ? `Применен шаблон: ${preset.nameRu}`
-          : `Preset applied: ${preset.nameEn}`,
-        'success',
-        undo
+      updateProject(
+        (project) => {
+          switch (activeTab) {
+            case 'unified':
+              return {
+                ...project,
+                unifiedTags: getPresetUnifiedTags(preset, lang),
+                unifiedConfig: withAudit(project.unifiedConfig),
+              };
+            case 'comfort':
+              return {
+                ...project,
+                comfortTags: getPresetComfortTags(preset, lang),
+                comfortConfig: withAudit(project.comfortConfig),
+              };
+            case 'professional':
+              return {
+                ...project,
+                proTags: getPresetProTags(preset, lang),
+                proConfig: withAudit(project.proConfig),
+              };
+            default:
+              return { ...project, masterTags: getPresetMasterTags(preset, lang) };
+          }
+        },
+        lang === 'ru' ? `Применён шаблон: ${preset.nameRu}` : `Preset applied: ${preset.nameEn}`
       );
     },
-    [
-      activeTab,
-      lang,
-      setUnifiedTags,
-      setUnifiedConfig,
-      setComfortTags,
-      setComfortConfig,
-      setProTags,
-      setProConfig,
-      setMasterTags,
-      addToast,
-      undo,
-    ]
+    [activeTab, lang, updateProject]
   );
 
   const handlePushToUnified = useCallback(
     (tags: MasterLoggingTag[], targetDataLogId?: string) => {
-      const adapted = tags.map((tag) =>
-        adaptMasterTagToUnified(tag, {
-          targetDataLogId,
-          dataLogs: state.unifiedConfig.dataLogs,
-          lang,
-        })
-      );
-      setUnifiedTags(adapted);
-      addToast(
+      updateProject(
+        (project) => ({
+          ...project,
+          unifiedTags: tags.map((tag) =>
+            adaptMasterTagToUnified(tag, {
+              targetDataLogId,
+              dataLogs: project.unifiedConfig.dataLogs,
+              lang,
+            })
+          ),
+        }),
         lang === 'ru'
-          ? `Перенесено в WinCC Unified: ${adapted.length}`
-          : `Pushed ${adapted.length} tags to WinCC Unified`,
-        'success',
-        undo
+          ? `Перенесено в WinCC Unified: ${tags.length}`
+          : `Pushed ${tags.length} tags to WinCC Unified`
       );
       router.push(`/${lang}/unified`);
     },
-    [state.unifiedConfig.dataLogs, lang, setUnifiedTags, addToast, undo, router]
+    [lang, updateProject, router]
   );
 
   const handlePushToComfort = useCallback(
     (tags: MasterLoggingTag[], targetDataLogId?: string) => {
-      const adapted = tags.map(
-        (tag) =>
-          adaptMasterTagToComfort(tag, {
-            targetDataLogId,
-            dataLogs: state.comfortConfig.dataLogs,
-            lang,
-          }).tag
-      );
-      setComfortTags(adapted);
-      addToast(
+      updateProject(
+        (project) => ({
+          ...project,
+          comfortTags: tags.map(
+            (tag) =>
+              adaptMasterTagToComfort(tag, {
+                targetDataLogId,
+                dataLogs: project.comfortConfig.dataLogs,
+                lang,
+              }).tag
+          ),
+        }),
         lang === 'ru'
-          ? `Перенесено в WinCC Comfort: ${adapted.length}`
-          : `Pushed ${adapted.length} tags to WinCC Comfort`,
-        'success',
-        undo
+          ? `Перенесено в WinCC Comfort: ${tags.length}`
+          : `Pushed ${tags.length} tags to WinCC Comfort`
       );
       router.push(`/${lang}/comfort`);
     },
-    [state.comfortConfig.dataLogs, lang, setComfortTags, addToast, undo, router]
+    [lang, updateProject, router]
   );
 
   const handlePushToProfessional = useCallback(
     (tags: MasterLoggingTag[]) => {
-      const adapted = tags.map((tag) => adaptMasterTagToProfessional(tag, { lang }).tag);
-      setProTags(adapted);
-      addToast(
+      updateProject(
+        (project) => ({
+          ...project,
+          proTags: tags.map((tag) => adaptMasterTagToProfessional(tag, { lang }).tag),
+        }),
         lang === 'ru'
-          ? `Перенесено в WinCC Professional: ${adapted.length}`
-          : `Pushed ${adapted.length} tags to WinCC Professional`,
-        'success',
-        undo
+          ? `Перенесено в WinCC Professional: ${tags.length}`
+          : `Pushed ${tags.length} tags to WinCC Professional`
       );
       router.push(`/${lang}/professional`);
     },
-    [lang, setProTags, addToast, undo, router]
+    [lang, updateProject, router]
   );
 
   const handlePullFromRuntime = useCallback(
     (runtime: 'unified' | 'comfort' | 'professional') => {
-      let pulled: MasterLoggingTag[] = [];
-      if (runtime === 'unified') {
-        pulled = state.unifiedTags.map((ut, idx) =>
-          adaptUnifiedToMasterTag(ut, idx, { dataLogs: state.unifiedConfig.dataLogs })
-        );
-      } else if (runtime === 'comfort') {
-        pulled = state.comfortTags.map((ct, idx) =>
-          adaptComfortToMasterTag(ct, idx, { dataLogs: state.comfortConfig.dataLogs })
-        );
-      } else {
-        pulled = state.proTags.map((pt, idx) => adaptProfessionalToMasterTag(pt, idx));
-      }
-      setMasterTags(pulled);
-      addToast(
-        lang === 'ru'
-          ? `Загружено тегов: ${pulled.length}`
-          : `Pulled ${pulled.length} tags into Master Table`,
-        'success',
-        undo
+      const pull = (project: ProjectState): MasterLoggingTag[] =>
+        runtime === 'unified'
+          ? project.unifiedTags.map((tag, index) =>
+              adaptUnifiedToMasterTag(tag, index, { dataLogs: project.unifiedConfig.dataLogs })
+            )
+          : runtime === 'comfort'
+            ? project.comfortTags.map((tag, index) =>
+                adaptComfortToMasterTag(tag, index, { dataLogs: project.comfortConfig.dataLogs })
+              )
+            : project.proTags.map((tag, index) => adaptProfessionalToMasterTag(tag, index));
+      const count = { unified: state.unifiedTags, comfort: state.comfortTags, professional: state.proTags }[
+        runtime
+      ].length;
+      updateProject(
+        (project) => ({ ...project, masterTags: pull(project) }),
+        lang === 'ru' ? `Загружено тегов: ${count}` : `Pulled ${count} tags into Master Table`
       );
     },
-    [
-      state.unifiedTags,
-      state.unifiedConfig.dataLogs,
-      state.comfortTags,
-      state.comfortConfig.dataLogs,
-      state.proTags,
-      setMasterTags,
-      addToast,
-      lang,
-      undo,
-    ]
+    [state.unifiedTags, state.comfortTags, state.proTags, updateProject, lang]
   );
 
   const warningsCount = useMemo(
@@ -344,14 +305,8 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
         onOpenReport={() => setIsReportOpen(true)}
         onOpenCheatSheet={() => setIsCheatSheetOpen(true)}
         onOpenPresets={() => setIsPresetsOpen(true)}
-        onExportJson={() => {
-          exportProjectJson(lang);
-          addToast(
-            lang === 'ru' ? 'Проект сохранен в JSON' : 'Project exported to JSON',
-            'success'
-          );
-        }}
-        onImportJson={() => importProjectJson(lang, (msg, type) => addToast(msg, type))}
+        onExportJson={() => exportProjectJson(lang)}
+        onImportJson={() => importProjectJson(lang)}
         onResetProject={() => setIsResetConfirmOpen(true)}
         canUndo={canUndo}
         canRedo={canRedo}
@@ -383,7 +338,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
             result={unifiedResult}
             lang={lang}
             onShowToast={addToast}
-            onUndo={undo}
+            onApply={updateProject}
           />
         )}
 
@@ -396,7 +351,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
             result={comfortResult}
             lang={lang}
             onShowToast={addToast}
-            onUndo={undo}
+            onApply={updateProject}
           />
         )}
 
@@ -409,7 +364,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
             result={proResult}
             lang={lang}
             onShowToast={addToast}
-            onUndo={undo}
+            onApply={updateProject}
           />
         )}
 
@@ -425,9 +380,11 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
             comfortDataLogs={state.comfortConfig.dataLogs || []}
             lang={lang}
             onShowToast={addToast}
-            onUndo={undo}
+            onApply={updateProject}
           />
         )}
+
+        <LimitSourcesPanel lang={lang} activeTab={activeTab} />
 
         <SeoFaqSection
           lang={lang}
@@ -440,7 +397,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
       <footer className="border-t border-slate-200 dark:border-slate-800 py-5 px-4 text-xs text-slate-600 dark:text-slate-400 no-print">
         <div className="max-w-[1560px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
-            Siemens WinCC Log &amp; Storage Architect v3.1.0 |{' '}
+            Siemens WinCC Log &amp; Storage Architect v{APP_VERSION} |{' '}
             {lang === 'ru'
               ? 'Независимый инженерный инструмент (не аффилирован с Siemens AG)'
               : 'Independent engineering tool (not affiliated with Siemens AG)'}
@@ -511,16 +468,21 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
         confirmLabel={lang === 'ru' ? 'Сбросить проект' : 'Reset project'}
         cancelLabel={lang === 'ru' ? 'Отмена' : 'Cancel'}
         onConfirm={() => {
-          replaceProject(createDefaultProjectState(lang));
-          addToast(
+          updateProject(
+            () => createDefaultProjectState(lang),
             lang === 'ru' ? 'Проект сброшен к стартовым настройкам' : 'Project reset to defaults',
-            'info',
-            undo
+            'info'
           );
         }}
       />
 
-      <Toast toasts={toasts} onDismiss={removeToast} />
+      <Toast
+        toasts={toasts}
+        revision={revision}
+        lang={lang}
+        onUndo={undoRevision}
+        onDismiss={removeToast}
+      />
     </div>
   );
 };

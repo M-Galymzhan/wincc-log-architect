@@ -15,6 +15,7 @@ import {
   calculateComfortNetwork,
   calculateProfessionalNetwork,
 } from '../../src/lib/calculator/networkEngine';
+import { masterLoggingRate, unifiedLoggingRate } from '../../src/lib/calculator/loggingRates';
 import { MasterLoggingTag } from '../../src/lib/types';
 
 const sampleMasterTag: MasterLoggingTag = {
@@ -113,5 +114,37 @@ describe('Smoothing, Cross-Platform Adapters & Network Engine', () => {
       { id: '1', description: 'P', cycleSec: 1, count: 50, archiveType: 'fast', dataType: 'Real' },
     ]);
     expect(proNet.fastEthernetSaturationPct).toBeGreaterThan(0);
+  });
+
+  it('applies maximum and minimum time to on-change tags as a floor and a ceiling of the rate', () => {
+    const tag: MasterLoggingTag = {
+      ...sampleMasterTag,
+      loggingMode: 'onchange',
+      smoothingMode: 'no_smoothing',
+      changeRatePerSec: 0.01,
+    };
+    // Changes every 100 s, but a record is forced every 10 s
+    expect(masterLoggingRate({ ...tag, maxTimeSec: 10 })).toBeCloseTo(0.1, 6);
+    // Changes twice a second, but at most one record per 5 s is written
+    expect(masterLoggingRate({ ...tag, changeRatePerSec: 2, minTimeSec: 5 })).toBeCloseTo(0.2, 6);
+  });
+
+  it('keeps change rates, engineering data and modes on the way to a runtime and back', () => {
+    const tag: MasterLoggingTag = {
+      ...sampleMasterTag,
+      loggingMode: 'onchange',
+      changeRatePerSec: 0.25,
+      tia: { DataType: 'Word', Connection: 'PLC1' },
+    };
+    const back = adaptUnifiedToMasterTag(adaptMasterTagToUnified(tag));
+    expect(back.changeRatePerSec).toBeCloseTo(0.25, 6);
+    expect(back.tia).toEqual(tag.tia);
+    expect(masterLoggingRate(back)).toBeCloseTo(masterLoggingRate(tag), 6);
+
+    const comfort = adaptComfortToMasterTag(adaptMasterTagToComfort(tag).tag);
+    expect(comfort.changeRatePerSec).toBeCloseTo(0.25, 6);
+
+    const onDemand: MasterLoggingTag = { ...sampleMasterTag, loggingMode: 'ondemand', smoothingMode: 'no_smoothing' };
+    expect(unifiedLoggingRate(adaptMasterTagToUnified(onDemand))).toBeCloseTo(masterLoggingRate(onDemand), 6);
   });
 });

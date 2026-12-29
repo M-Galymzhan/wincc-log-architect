@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useDeferredValue, useCallback } from 'react';
+import React, { useState, useMemo, useDeferredValue, useCallback, useEffect, useRef } from 'react';
 import { Search, X, Trash2, CheckSquare, Filter } from 'lucide-react';
 import { Language, TagDataType } from '../../lib/types';
 
@@ -71,7 +71,9 @@ export function TagDataTable<T extends { id: string }>({
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search.trim().toLowerCase());
   const [selectedSet, setSelectedSet] = useState<Set<string>>(() => new Set());
-  const [scrollTop, setScrollTop] = useState(0);
+  /** Scroll position is valid only for the filter it was recorded with. */
+  const [scroll, setScroll] = useState({ key: '', top: 0 });
+  const containerRef = useRef<HTMLDivElement>(null);
 
   // Bulk-edit inline inputs
   const [bulkCycleDraft, setBulkCycleDraft] = useState('1');
@@ -136,6 +138,15 @@ export function TagDataTable<T extends { id: string }>({
   const isVirtualized = filteredItems.length > virtualizeThreshold;
   const viewportHeight = 520;
   const overscan = 8;
+
+  const filterKey = [deferredSearch, ...filters.map((f) => f.value)].join('\u0000');
+  const maxScrollTop = Math.max(0, filteredItems.length * rowHeight - viewportHeight + rowHeight);
+  const scrollTop = scroll.key === filterKey ? Math.min(scroll.top, maxScrollTop) : 0;
+
+  // A new filter starts from the first row; otherwise the table could show an empty window
+  useEffect(() => {
+    if (containerRef.current) containerRef.current.scrollTop = 0;
+  }, [filterKey]);
 
   const { visibleItems, topSpacerHeight, bottomSpacerHeight } = useMemo(() => {
     if (!isVirtualized) {
@@ -368,7 +379,11 @@ export function TagDataTable<T extends { id: string }>({
         className={`rounded-lg border border-slate-200 dark:border-slate-800 overflow-x-auto bg-white dark:bg-[#111827] ${
           isVirtualized ? 'max-h-[520px] overflow-y-auto' : ''
         }`}
-        onScroll={isVirtualized ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
+        ref={containerRef}
+        onScroll={(e) => {
+          const top = e.currentTarget.scrollTop;
+          setScroll((prev) => (prev.key === filterKey && prev.top === top ? prev : { key: filterKey, top }));
+        }}
       >
         <table className="w-full text-left border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
@@ -388,7 +403,7 @@ export function TagDataTable<T extends { id: string }>({
                 <th
                   key={col.key}
                   scope="col"
-                  className={`px-3 py-2.5 font-semibold whitespace-nowrap ${col.widthClass || ''} ${
+                  className={`px-2 py-2.5 font-semibold whitespace-nowrap ${col.widthClass || ''} ${
                     col.align === 'right'
                       ? 'text-right'
                       : col.align === 'center'
@@ -447,7 +462,7 @@ export function TagDataTable<T extends { id: string }>({
                       {columns.map((col) => (
                         <td
                           key={col.key}
-                          className={`px-3 py-2 align-middle ${col.widthClass || ''} ${
+                          className={`px-2 py-2 align-middle ${col.widthClass || ''} ${
                             col.align === 'right'
                               ? 'text-right'
                               : col.align === 'center'

@@ -9,9 +9,25 @@ import {
   ProfessionalTag,
   MasterLoggingTag,
 } from './types';
-import { normalizeStorageMedium } from './calculator/mlfbCatalog';
+import { getComfortModelSpecs } from './calculator/comfortEngine';
+import { UNIFIED_ENTRY_BYTES } from './calculator/siemensLimits';
+import {
+  isRecord,
+  sanitizeComfortConfig,
+  sanitizeComfortTags,
+  sanitizeMasterTags,
+  sanitizeProConfig,
+  sanitizeProTags,
+  sanitizeUnifiedConfig,
+  sanitizeUnifiedTags,
+} from './projectSchema';
 
-export const CURRENT_SCHEMA_VERSION = 3;
+/**
+ * v4: entry size of Unified follows Siemens (80 B instead of 50 B), Comfort records are counted
+ * per segment and limited together with all segments.
+ */
+export const CURRENT_SCHEMA_VERSION = 4;
+const LEGACY_UNIFIED_ENTRY_BYTES = 50;
 
 export function createDefaultUnifiedTags(lang: Language): UnifiedTag[] {
   const isRu = lang === 'ru';
@@ -19,18 +35,18 @@ export function createDefaultUnifiedTags(lang: Language): UnifiedTag[] {
     {
       id: 'ut_1',
       name: 'Header_Pressure',
-      description: isRu ? 'Давление в главном коллекторе (0.5 с)' : 'Main Header Pressures (0.5s)',
+      description: isRu ? 'Давление в главном коллекторе' : 'Main header pressures',
       mode: 'cyclic',
       cycleSec: 0.5,
       entriesPerSec: 2,
-      count: 30,
+      count: 10,
       dataType: 'Real',
       dataLogId: 'default_data_log',
     },
     {
       id: 'ut_2',
       name: 'Bearing_Temps',
-      description: isRu ? 'Температуры подшипников и обмоток (2 с)' : 'Bearing & Winding Temps (2s)',
+      description: isRu ? 'Температуры подшипников и обмоток' : 'Bearing and winding temperatures',
       mode: 'cyclic',
       cycleSec: 2,
       entriesPerSec: 0.5,
@@ -41,7 +57,7 @@ export function createDefaultUnifiedTags(lang: Language): UnifiedTag[] {
     {
       id: 'ut_3',
       name: 'Tank_Levels',
-      description: isRu ? 'Уровни в резервуарах (5 с)' : 'Tank Storage Levels (5s)',
+      description: isRu ? 'Уровни в резервуарах' : 'Tank levels',
       mode: 'cyclic',
       cycleSec: 5,
       entriesPerSec: 0.2,
@@ -52,7 +68,7 @@ export function createDefaultUnifiedTags(lang: Language): UnifiedTag[] {
     {
       id: 'ut_4',
       name: 'Safety_Interlocks',
-      description: isRu ? 'Блокировки клапанов (по изменению)' : 'Safety Valve Interlocks (On Change)',
+      description: isRu ? 'Блокировки клапанов' : 'Safety valve interlocks',
       mode: 'onchange',
       cycleSec: 60,
       entriesPerSec: 0.0167,
@@ -69,9 +85,10 @@ export function createDefaultUnifiedConfig(): UnifiedConfig {
     deviceModel: 'ucp_mtp1200',
     storageBackend: 'sqlite',
     sqlEdition: 'express',
+    tiaVersion: 'v18_or_newer',
     retentionDays: 30,
     segmentHours: 24,
-    perEntryBytes: 50,
+    perEntryBytes: UNIFIED_ENTRY_BYTES.value,
     headroomPct: 30,
     dataLogs: [
       { id: 'default_data_log', name: 'Trend_Logs', enabled: true },
@@ -103,30 +120,31 @@ export function createDefaultComfortTags(lang: Language): ComfortTag[] {
     {
       id: 'ct_1',
       name: 'Zone_Pressures',
-      description: isRu ? 'Давление по зонам (1 с)' : 'Zone Pressures (1s)',
+      description: isRu ? 'Давление по зонам' : 'Zone pressures',
       mode: 'cyclic',
-      cycleSec: 1,
-      count: 20,
+      cycleSec: 300,
+      count: 6,
       dataType: 'Real',
       dataLogId: 'default_data_log',
     },
     {
       id: 'ct_2',
       name: 'Pump_Status',
-      description: isRu ? 'Состояние насосов (2 с)' : 'Pump Status (2s)',
-      mode: 'cyclic',
-      cycleSec: 2,
-      count: 40,
+      description: isRu ? 'Состояние насосов' : 'Pump status',
+      mode: 'onchange',
+      cycleSec: 60,
+      entriesPerSec: 0.0005,
+      count: 8,
       dataType: 'Int',
       dataLogId: 'default_data_log',
     },
     {
       id: 'ct_3',
       name: 'Flow_Counters',
-      description: isRu ? 'Суммарные счетчики расхода (10 с)' : 'Total Flow Counters (10s)',
+      description: isRu ? 'Счётчики расхода' : 'Flow counters',
       mode: 'cyclic',
-      cycleSec: 10,
-      count: 30,
+      cycleSec: 900,
+      count: 6,
       dataType: 'DInt',
       dataLogId: 'default_data_log',
     },
@@ -138,18 +156,18 @@ export function createDefaultComfortConfig(): ComfortConfig {
     deviceType: 'comfort_panel',
     deviceModel: 'comfort_panel',
     format: 'rdb',
-    retentionDays: 30,
-    recordsPerLog: 50000,
+    retentionDays: 7,
+    recordsPerLog: 2000,
     logMethod: 'segmented',
     storageMediumMb: 2048,
     storageMedium: 'sd_2g',
     storageSizeGb: 2,
     dataLogs: [
-      { id: 'default_data_log', name: 'Data_Log_1', recordsPerLog: 50000, enabled: true },
+      { id: 'default_data_log', name: 'Data_Log_1', recordsPerLog: 2000, enabled: true },
     ],
     alarmLogs: [
-      { id: 'alarms_log', name: 'Alarms_log', entriesPerDay: 50, recordsPerLog: 20000, enabled: true },
-      { id: 'events_log', name: 'Events_log', entriesPerDay: 100, recordsPerLog: 20000, enabled: true },
+      { id: 'alarms_log', name: 'Alarms_log', entriesPerDay: 50, recordsPerLog: 1000, enabled: true },
+      { id: 'events_log', name: 'Events_log', entriesPerDay: 100, recordsPerLog: 1000, enabled: true },
     ],
     includeAlarms: true,
     includeAudit: false,
@@ -168,7 +186,7 @@ export function createDefaultProTags(lang: Language): ProfessionalTag[] {
     {
       id: 'pt_1',
       name: 'Turbine_Vibration_RPM',
-      description: isRu ? 'Вибрация и обороты турбины (0.5 с)' : 'Turbine Vibration & RPM (0.5s)',
+      description: isRu ? 'Вибрация и обороты турбины' : 'Turbine vibration and RPM',
       cycleSec: 0.5,
       count: 40,
       archiveType: 'fast',
@@ -177,7 +195,7 @@ export function createDefaultProTags(lang: Language): ProfessionalTag[] {
     {
       id: 'pt_2',
       name: 'Boiler_Feed_Pressure',
-      description: isRu ? 'Давление питательной воды котла (2 с)' : 'Boiler Feed Pressure (2s)',
+      description: isRu ? 'Давление питательной воды котла' : 'Boiler feed pressure',
       cycleSec: 2,
       count: 180,
       archiveType: 'fast',
@@ -186,7 +204,7 @@ export function createDefaultProTags(lang: Language): ProfessionalTag[] {
     {
       id: 'pt_3',
       name: 'Environmental_Avg',
-      description: isRu ? 'Усредненные экологические замеры (5 мин)' : 'Environmental Averages (5m)',
+      description: isRu ? 'Усредненные экологические замеры' : 'Environmental averages',
       cycleSec: 300,
       count: 120,
       archiveType: 'slow',
@@ -353,114 +371,78 @@ export function createDefaultProjectState(lang: Language): ProjectState {
   };
 }
 
+function firstArray(...candidates: unknown[]): unknown[] | null {
+  return (candidates.find((item) => Array.isArray(item)) as unknown[] | undefined) ?? null;
+}
+
+function firstRecord(...candidates: unknown[]): Record<string, unknown> | null {
+  return candidates.find(isRecord) ?? null;
+}
+
+function upgradeUnifiedConfig(raw: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...raw };
+  if (raw.perEntryBytes === LEGACY_UNIFIED_ENTRY_BYTES) next.perEntryBytes = UNIFIED_ENTRY_BYTES.value;
+  if (raw.storageMedium === 'sd_12g') next.storageSizeGb = 32;
+  return next;
+}
+
+/** Before v4 every segment could hold the whole device limit, which Siemens does not allow. */
+function upgradeComfortConfig(config: ComfortConfig): ComfortConfig {
+  const { defaultRecordsPerSegment } = getComfortModelSpecs(config.deviceModel, config.deviceType);
+  const clamp = <T extends { recordsPerLog: number }>(item: T): T =>
+    item.recordsPerLog > defaultRecordsPerSegment
+      ? { ...item, recordsPerLog: defaultRecordsPerSegment }
+      : item;
+  return clamp({
+    ...config,
+    dataLogs: config.dataLogs?.map(clamp),
+    alarmLogs: config.alarmLogs?.map(clamp),
+  });
+}
+
 /**
- * Safely migrates raw localStorage or imported JSON payloads (v1/v2/v3, nested or flat)
- * into a complete ProjectState without crashing on missing or legacy fields.
+ * Migrates raw localStorage or imported JSON payloads (v1-v4, nested or flat) into a complete
+ * ProjectState. Everything is validated, so a damaged file cannot crash the page.
  */
-export function migrateProjectState(raw: unknown, lang: Language): { state: ProjectState; loaded: boolean } {
+export function migrateProjectState(
+  raw: unknown,
+  lang: Language
+): { state: ProjectState; loaded: boolean } {
   const defaults = createDefaultProjectState(lang);
-  if (!raw || typeof raw !== 'object') {
-    return { state: defaults, loaded: false };
-  }
+  if (!isRecord(raw)) return { state: defaults, loaded: false };
 
-  const parsed = raw as Record<string, unknown>;
-  const unifiedNested = (parsed.unified as Record<string, unknown> | undefined) || undefined;
-  const comfortNested = (parsed.comfort as Record<string, unknown> | undefined) || undefined;
-  const proNested = (parsed.professional as Record<string, unknown> | undefined) || undefined;
+  const version = typeof raw.schemaVersion === 'number' ? raw.schemaVersion : 0;
+  const isLegacy = version < 4;
+  const unified = firstRecord(raw.unified);
+  const comfort = firstRecord(raw.comfort);
+  const professional = firstRecord(raw.professional);
 
-  let loaded = false;
+  const uTags = firstArray(unified?.tags, raw.unifiedTags);
+  const cTags = firstArray(comfort?.tags, raw.comfortTags);
+  const pTags = firstArray(professional?.tags, raw.proTags);
+  const mTags = firstArray(raw.masterTags);
+  const uConfig = firstRecord(unified?.config, raw.unifiedConfig);
+  const cConfig = firstRecord(comfort?.config, raw.comfortConfig);
+  const pConfig = firstRecord(professional?.config, raw.proConfig);
 
-  const uTags = Array.isArray(unifiedNested?.tags)
-    ? (unifiedNested.tags as UnifiedTag[])
-    : Array.isArray(parsed.unifiedTags)
-    ? (parsed.unifiedTags as UnifiedTag[])
-    : null;
-  if (uTags) loaded = true;
-
-  const rawUConfig =
-    (unifiedNested?.config && typeof unifiedNested.config === 'object'
-      ? (unifiedNested.config as Partial<UnifiedConfig>)
-      : parsed.unifiedConfig && typeof parsed.unifiedConfig === 'object'
-      ? (parsed.unifiedConfig as Partial<UnifiedConfig>)
-      : null);
-  if (rawUConfig) loaded = true;
-
-  const mergedUnifiedConfig: UnifiedConfig = {
-    ...defaults.unifiedConfig,
-    ...(rawUConfig || {}),
-  };
-  mergedUnifiedConfig.storageMedium = normalizeStorageMedium(mergedUnifiedConfig.storageMedium);
-  if (!mergedUnifiedConfig.deviceModel) {
-    mergedUnifiedConfig.deviceModel = mergedUnifiedConfig.deviceType === 'pc_rt' ? 'pc_rt' : 'ucp_mtp1200';
-  }
-  if (!mergedUnifiedConfig.storageBackend) {
-    mergedUnifiedConfig.storageBackend = 'sqlite';
-  }
-  if (mergedUnifiedConfig.storageMedium === 'sd_32g_indoor' && rawUConfig?.storageMedium === 'sd_12g') {
-    mergedUnifiedConfig.storageSizeGb = 32;
-  }
-
-  const cTags = Array.isArray(comfortNested?.tags)
-    ? (comfortNested.tags as ComfortTag[])
-    : Array.isArray(parsed.comfortTags)
-    ? (parsed.comfortTags as ComfortTag[])
-    : null;
-  if (cTags) loaded = true;
-
-  const rawCConfig =
-    (comfortNested?.config && typeof comfortNested.config === 'object'
-      ? (comfortNested.config as Partial<ComfortConfig>)
-      : parsed.comfortConfig && typeof parsed.comfortConfig === 'object'
-      ? (parsed.comfortConfig as Partial<ComfortConfig>)
-      : null);
-  if (rawCConfig) loaded = true;
-
-  const mergedComfortConfig: ComfortConfig = {
-    ...defaults.comfortConfig,
-    ...(rawCConfig || {}),
-  };
-  if (mergedComfortConfig.storageMedium) {
-    mergedComfortConfig.storageMedium = normalizeStorageMedium(mergedComfortConfig.storageMedium);
-  }
-  if (!mergedComfortConfig.deviceModel) {
-    mergedComfortConfig.deviceModel =
-      mergedComfortConfig.deviceType === 'rt_advanced' ? 'rt_advanced' : 'comfort_panel';
-  }
-
-  const pTags = Array.isArray(proNested?.tags)
-    ? (proNested.tags as ProfessionalTag[])
-    : Array.isArray(parsed.proTags)
-    ? (parsed.proTags as ProfessionalTag[])
-    : null;
-  if (pTags) loaded = true;
-
-  const rawPConfig =
-    (proNested?.config && typeof proNested.config === 'object'
-      ? (proNested.config as Partial<ProfessionalConfig>)
-      : parsed.proConfig && typeof parsed.proConfig === 'object'
-      ? (parsed.proConfig as Partial<ProfessionalConfig>)
-      : null);
-  if (rawPConfig) loaded = true;
-
-  const mergedProConfig: ProfessionalConfig = {
-    ...defaults.proConfig,
-    ...(rawPConfig || {}),
-  };
-
-  const mTags = Array.isArray(parsed.masterTags) ? (parsed.masterTags as MasterLoggingTag[]) : null;
-  if (mTags) loaded = true;
+  let comfortConfig = cConfig
+    ? sanitizeComfortConfig(cConfig, defaults.comfortConfig)
+    : defaults.comfortConfig;
+  if (cConfig && isLegacy) comfortConfig = upgradeComfortConfig(comfortConfig);
 
   return {
-    loaded,
+    loaded: Boolean(uTags || cTags || pTags || mTags || uConfig || cConfig || pConfig),
     state: {
       schemaVersion: CURRENT_SCHEMA_VERSION,
-      unifiedTags: uTags ?? defaults.unifiedTags,
-      unifiedConfig: mergedUnifiedConfig,
-      comfortTags: cTags ?? defaults.comfortTags,
-      comfortConfig: mergedComfortConfig,
-      proTags: pTags ?? defaults.proTags,
-      proConfig: mergedProConfig,
-      masterTags: mTags ?? defaults.masterTags,
+      unifiedTags: uTags ? sanitizeUnifiedTags(uTags) : defaults.unifiedTags,
+      unifiedConfig: uConfig
+        ? sanitizeUnifiedConfig(isLegacy ? upgradeUnifiedConfig(uConfig) : uConfig, defaults.unifiedConfig)
+        : defaults.unifiedConfig,
+      comfortTags: cTags ? sanitizeComfortTags(cTags) : defaults.comfortTags,
+      comfortConfig,
+      proTags: pTags ? sanitizeProTags(pTags) : defaults.proTags,
+      proConfig: pConfig ? sanitizeProConfig(pConfig, defaults.proConfig) : defaults.proConfig,
+      masterTags: mTags ? sanitizeMasterTags(mTags) : defaults.masterTags,
     },
   };
 }

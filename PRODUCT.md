@@ -16,7 +16,7 @@ Calculate realistic archive storage volumes, segment sizing, flash memory endura
 
 ## Positioning
 
-A single offline-capable engineering workbench grounded in Siemens hardware system limits (Unified Basic/Comfort/PC RT SQLite & MS SQL Server, Comfort KTP400/TP700-2200 10k/50k vs RT Advanced 500k records, WinCC Professional per-segment SQL Server Express 10 GB and 200-segment ceilings) with verified SIMATIC storage MLFBs and platform-specific TIA Portal Excel/CSV export.
+A single offline-capable engineering workbench grounded in Siemens hardware system limits (Unified Basic/Comfort/PC RT SQLite & MS SQL Server, Comfort 10k / 20k / 50k and RT Advanced 500k entries per log including segments, WinCC Professional SQL Server Express limit per segment and the 200-segment recommendation) with verified SIMATIC storage MLFBs and platform-specific TIA Portal Excel/CSV export.
 
 ## Operating Context
 
@@ -27,7 +27,7 @@ Engineers configure tag groups or import existing TIA Portal `.xlsx`/`.xls`/`.cs
 - Four workspaces sharing one persistent browser store with Undo/Redo: WinCC Unified (SQLite WAL and PC RT MS SQL Server), WinCC Comfort / Advanced (RDB/CSV), WinCC Professional & WinCC V7/V8 (Fast/Slow MS SQL), and Master Tag Configurator.
 - Offline-first PWA: all calculations, charts, Excel parsing/generation, and report printing run client-side with zero backend dependencies.
 - Bilingual static SSR routing (`/ru/...` and `/en/...`) with full RU/EN localization and zero vendor-endorsement overclaims.
-- Strict Siemens hardware accuracy: verified MLFBs only (`6AV2181-8XP00-0AX0`, `6AV6881-0AP40-0AA0`, `6AV6881-0AQ40-0AA0`, `6ES7648-0DC60-0AA0`) and verified SIOS references (`109782859`, `109828368`, `109746939`).
+- Strict Siemens hardware accuracy: verified MLFBs only (`6AV2181-8XP00-0AX0`, `6AV6881-0AP40-0AA0`, `6AV6881-0AQ40-0AA0`, `6ES7648-0DC60-0AA0`) and a source for every limit (`src/lib/calculator/siemensLimits.ts`); values Siemens does not publish are marked as estimates.
 
 ## Brand Commitments
 
@@ -36,8 +36,8 @@ Engineers configure tag groups or import existing TIA Portal `.xlsx`/`.xls`/`.cs
 
 ## Evidence on Hand
 
-- 5 Vitest unit/integration suites covering all engines, adapters, MLFBs, and TIA Portal export/import round-trips (`test_impTeg.xlsx`).
-- Official Siemens SIOS documentation IDs `109782859`, `109828368`, `109746939`, and ANSI/ISA-18.2 / IEC 62682 thresholds.
+- Vitest suites covering all engines, adapters, history, validation of stored data, MLFBs, and TIA Portal export/import round trips (`test_impTeg.xlsx`).
+- Siemens documents listed in `SOURCE_DOCUMENTS` and ANSI/ISA-18.2 / IEC 62682 thresholds.
 
 ## Product Principles
 

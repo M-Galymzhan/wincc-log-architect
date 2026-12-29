@@ -5,17 +5,35 @@ import {
   UnifiedDeviceModel,
   UnifiedStorageBackend,
   Language,
-  Isa18AlarmAssessment,
-  NandClass,
   CalculatedLogItem,
+  TiaSourceAttributes,
 } from '../types';
 import { calculateUnifiedNetwork } from './networkEngine';
-import { calculateSmoothingAndLimitsFactor } from './smoothingEngine';
 import { normalizeStorageMedium } from './mlfbCatalog';
+import { estimateFlashLife, getEffectiveNandClass, getMediumPeCycles } from './flashEndurance';
+import { formatRetention, groupByLog, safeCount, safeFinite } from './common';
+import { effectiveCycleSec, tagCount, unifiedLoggingRate } from './loggingRates';
+import { assessIsa18 } from './isa18';
+import { IssueCollector } from './warnings';
+import {
+  SQLITE_SEGMENT_STEP_MB,
+  UNIFIED_ALARM_ENTRY_BYTES,
+  UNIFIED_BASIC_MAX_LOG_MB,
+  UNIFIED_ENTRY_BYTES,
+  UNIFIED_MIN_LOGGING_CYCLE_SEC,
+  UNIFIED_MSSQL_MAX_VALUES_PER_SEC,
+  UNIFIED_SEGMENTS,
+  UNIFIED_SEGMENT_OVERHEAD_MB,
+  UNIFIED_SQLITE_MAX_VALUES_PER_SEC,
+  getSqlDatabaseLimitGb,
+  getUnifiedMaxEntriesPerLog,
+} from './siemensLimits';
 
-function safeFinite(val: number | undefined, fallback: number): number {
-  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
-}
+export { getMediumPeCycles };
+
+const MB = 1024 * 1024;
+/** Transaction log size relative to the data file (engineering estimate). */
+const LDF_SHARE = 0.25;
 
 export interface UnifiedModelSpecs {
   model: UnifiedDeviceModel;
@@ -25,7 +43,12 @@ export interface UnifiedModelSpecs {
   supportsMssql: boolean;
   maxLoggingTags: number;
   maxLogs: number;
-  maxSegmentsPerLog: number;
+  /** Hard limit of segments in all logs together. */
+  maxSegments: number;
+  /** Siemens recommendation for segments in all logs together. */
+  recommendedSegments: number;
+  /** Largest log and segment, MB. */
+  maxLogSizeMb: number;
   minCycleSec: number;
   maxRateWarn: number;
   maxRateCrit: number;
@@ -40,28 +63,48 @@ export function getUnifiedModelSpecs(
 ): UnifiedModelSpecs {
   const resolvedModel: UnifiedDeviceModel =
     deviceModel || (deviceType === 'pc_rt' ? 'pc_rt' : 'ucp_mtp1200');
+  const sqlite = {
+    maxSegments: UNIFIED_SEGMENTS.sqlite.limit,
+    recommendedSegments: UNIFIED_SEGMENTS.sqlite.recommended,
+    maxLogSizeMb: Infinity,
+    minCycleSec: UNIFIED_MIN_LOGGING_CYCLE_SEC,
+    maxRateWarn: 300,
+    maxRateCrit: UNIFIED_SQLITE_MAX_VALUES_PER_SEC,
+  };
 
   if (resolvedModel === 'pc_rt' || deviceType === 'pc_rt') {
     const isMssql = backend === 'mssql';
+    const label = `WinCC Unified PC Runtime (${isMssql ? 'MS SQL Server' : 'SQLite'})`;
     return {
+      ...sqlite,
+      ...(isMssql
+        ? {
+            maxSegments: UNIFIED_SEGMENTS.mssql.limit,
+            recommendedSegments: UNIFIED_SEGMENTS.mssql.recommended,
+            maxRateWarn: 10_000,
+            maxRateCrit: UNIFIED_MSSQL_MAX_VALUES_PER_SEC,
+          }
+        : {}),
       model: 'pc_rt',
       isBasic: false,
       isPcRt: true,
       hasSdSlot: false,
       supportsMssql: true,
-      maxLoggingTags: isMssql ? 30000 : 5000,
-      maxLogs: isMssql ? 200 : 50,
-      maxSegmentsPerLog: 400,
-      minCycleSec: 0.5,
-      maxRateWarn: isMssql ? 1500 : 300,
-      maxRateCrit: isMssql ? 5000 : 500,
-      labelRu: isMssql ? 'WinCC Unified PC Runtime (MS SQL Server)' : 'WinCC Unified PC Runtime (SQLite WAL)',
-      labelEn: isMssql ? 'WinCC Unified PC Runtime (MS SQL Server)' : 'WinCC Unified PC Runtime (SQLite WAL)',
+      maxLoggingTags: isMssql ? 30_000 : 5_000,
+      maxLogs: 1_000,
+      labelRu: label,
+      labelEn: label,
     };
   }
 
-  if (resolvedModel.startsWith('ubp_')) {
+  const isBasic = resolvedModel.startsWith('ubp_');
+  const label = isBasic
+    ? `SIMATIC Unified Basic (${resolvedModel.replace('ubp_', '').toUpperCase()})`
+    : `SIMATIC Unified Comfort (${resolvedModel.replace('ucp_', '').toUpperCase()})`;
+
+  if (isBasic) {
     return {
+      ...sqlite,
       model: resolvedModel,
       isBasic: true,
       isPcRt: false,
@@ -69,98 +112,89 @@ export function getUnifiedModelSpecs(
       supportsMssql: false,
       maxLoggingTags: 50,
       maxLogs: 10,
-      maxSegmentsPerLog: 400,
-      minCycleSec: 0.5,
+      maxLogSizeMb: UNIFIED_BASIC_MAX_LOG_MB,
       maxRateWarn: 50,
       maxRateCrit: 100,
-      labelRu: `SIMATIC Unified Basic (${resolvedModel.replace('ubp_', '').toUpperCase()})`,
-      labelEn: `SIMATIC Unified Basic (${resolvedModel.replace('ubp_', '').toUpperCase()})`,
+      labelRu: label,
+      labelEn: label,
     };
   }
 
   return {
+    ...sqlite,
     model: resolvedModel,
     isBasic: false,
     isPcRt: false,
     hasSdSlot: true,
     supportsMssql: false,
-    maxLoggingTags: 5000,
+    maxLoggingTags: 5_000,
     maxLogs: 50,
-    maxSegmentsPerLog: 400,
-    minCycleSec: 0.5,
-    maxRateWarn: 300,
-    maxRateCrit: 500,
-    labelRu: `SIMATIC Unified Comfort (${resolvedModel.replace('ucp_', '').toUpperCase()})`,
-    labelEn: `SIMATIC Unified Comfort (${resolvedModel.replace('ucp_', '').toUpperCase()})`,
+    labelRu: label,
+    labelEn: label,
   };
 }
 
-export function getMediumPeCycles(storageMedium: string, nandClass?: NandClass): { peCycles: number; maxYears: number } {
-  const normalized = normalizeStorageMedium(storageMedium);
+const VALUE64_TYPES = /^(lint|ulint|lword|ltime|datetime|date_and_time|dtl|ldt|ltod|ltime_of_day)$/i;
 
-  // Official Siemens SIMATIC SD Cards (SLC NAND: 60,000 P/E cycles)
-  if (
-    ['sd_512m', 'sd_2g', 'sd_12g', 'sd_32g', 'sd_32g_indoor', 'sd_32g_outdoor'].includes(storageMedium) ||
-    ['sd_2g', 'sd_32g_indoor', 'sd_32g_outdoor'].includes(normalized)
-  ) {
-    // Allow sd_4g explicitly as SLC if passed by legacy Comfort tests
-    return { peCycles: 60000, maxYears: 30 };
+/**
+ * Size of one logged value. `baseBytes` is the size of a 32-bit value (Siemens: about 80 B);
+ * 64-bit and text values keep the ratio published by Siemens.
+ */
+export function getDataTypeBytes(
+  dataType: UnifiedTag['dataType'] | undefined,
+  baseBytes: number = UNIFIED_ENTRY_BYTES.value,
+  tia?: TiaSourceAttributes
+): number {
+  const scale = Math.max(10, safeFinite(baseBytes, UNIFIED_ENTRY_BYTES.value)) / UNIFIED_ENTRY_BYTES.value;
+  if (dataType === 'String') return Math.round(UNIFIED_ENTRY_BYTES.text * scale);
+  const plcType = tia?.['HMI DataType'] ?? tia?.DataType;
+  if (typeof plcType === 'string' && VALUE64_TYPES.test(plcType.trim())) {
+    return Math.round(UNIFIED_ENTRY_BYTES.value64 * scale);
   }
-
-  if (storageMedium === 'sd_4g') {
-    return { peCycles: 60000, maxYears: 30 };
-  }
-
-  // Siemens Industrial USB FlashDrive (MLC/pSLC: 3,000 P/E cycles)
-  if (storageMedium === 'usb_16g' || storageMedium === 'usb_128g') {
-    return { peCycles: 3000, maxYears: 30 };
-  }
-
-  // Third-party SD (Slot X51 / Comfort SD) or USB (Port X61-X64)
-  if (
-    ['sd_custom', 'sd_custom_x51', 'sd_custom_x52', 'usb_custom'].includes(storageMedium) ||
-    ['sd_custom', 'sd_custom_x51', 'usb_custom'].includes(normalized)
-  ) {
-    switch (nandClass) {
-      case 'slc':
-        return { peCycles: 60000, maxYears: 30 };
-      case 'pslc':
-        return { peCycles: 20000, maxYears: 30 };
-      case 'mlc':
-        return { peCycles: 3000, maxYears: 30 };
-      case 'qlc':
-        return { peCycles: 300, maxYears: 30 };
-      case 'tlc':
-      default:
-        return { peCycles: 1000, maxYears: 30 };
-    }
-  }
-
-  if (storageMedium === 'ssd_custom' || normalized === 'ssd_custom') {
-    return { peCycles: 1500, maxYears: 50 };
-  }
-
-  return { peCycles: 1000, maxYears: 30 };
+  return Math.round(UNIFIED_ENTRY_BYTES.value * scale);
 }
 
-export function getDataTypeBytes(dataType: UnifiedTag['dataType'] | undefined, baseBytes: number = 50): number {
-  const safeBase = Math.max(10, safeFinite(baseBytes, 50));
-  const scale = safeBase / 50;
-  switch (dataType) {
-    case 'Bool':
-      return Math.round(38 * scale);
-    case 'Int':
-      return Math.round(42 * scale);
-    case 'DInt':
-    case 'Real':
-      return Math.round(50 * scale);
-    case 'LReal':
-      return Math.round(58 * scale);
-    case 'String':
-      return Math.round(85 * scale);
-    default:
-      return safeBase;
+/** Bytes per second written by a tag row (all its instances), before headroom. */
+export function unifiedTagBytesPerSec(tag: UnifiedTag, perEntryBytes: number): number {
+  return unifiedLoggingRate(tag) * tagCount(tag) * getDataTypeBytes(tag.dataType, perEntryBytes, tag.tia);
+}
+
+interface SegmentedLogInput {
+  bytesPerDay: number;
+  hasEntries: boolean;
+  retentionDays: number;
+  segmentHours: number;
+  headroomFactor: number;
+  overheadMb: number;
+  isMssql: boolean;
+  sqlLimitGb: number;
+}
+
+function sizeSegmentedLog(input: SegmentedLogInput) {
+  const rawSegmentMb =
+    (input.bytesPerDay * (input.segmentHours / 24) * input.headroomFactor) / MB;
+  if (!input.hasEntries) {
+    return { rawSegmentMb, segmentMb: 0, totalSegments: 0, totalLogMb: 0 };
   }
+
+  const totalSegments = Math.max(1, Math.ceil((input.retentionDays * 24) / input.segmentHours));
+  if (input.isMssql) {
+    const segmentMb = Math.max(3, rawSegmentMb + input.overheadMb);
+    const segmentMdfGb = segmentMb / 1024;
+    return {
+      rawSegmentMb,
+      segmentMb,
+      totalSegments,
+      totalLogMb: segmentMb * totalSegments,
+      segmentMdfGb,
+      expressSegmentExceeded: segmentMdfGb > input.sqlLimitGb,
+    };
+  }
+
+  const step = SQLITE_SEGMENT_STEP_MB;
+  const segmentMb = Math.max(step, Math.ceil((rawSegmentMb + input.overheadMb) / step) * step);
+  // The ring buffer needs at least three segments on the medium
+  return { rawSegmentMb, segmentMb, totalSegments, totalLogMb: segmentMb * Math.max(3, totalSegments) };
 }
 
 export function calculateUnified(
@@ -170,617 +204,435 @@ export function calculateUnified(
 ): UnifiedResult {
   const storageBackend: UnifiedStorageBackend =
     config.deviceType === 'pc_rt' && config.storageBackend === 'mssql' ? 'mssql' : 'sqlite';
-  const specs = getUnifiedModelSpecs(config.deviceModel, config.deviceType, storageBackend);
   const isMssql = storageBackend === 'mssql';
-  const sqlEdition = config.sqlEdition || 'express';
+  const specs = getUnifiedModelSpecs(config.deviceModel, config.deviceType, storageBackend);
+  const sqlLimitGb = isMssql ? getSqlDatabaseLimitGb(config.sqlEdition || 'express') : Infinity;
+  const maxEntriesPerLog = getUnifiedMaxEntriesPerLog(config.tiaVersion);
+  const overhead = UNIFIED_SEGMENT_OVERHEAD_MB[storageBackend];
+  const alarmBytes = UNIFIED_ALARM_ENTRY_BYTES[storageBackend];
 
-  // 1. Sanitize inputs strictly with Number.isFinite
   const retentionDays = Math.max(1, Math.floor(safeFinite(config.retentionDays, 30)));
-  const maxConfigSegmentHours = retentionDays * 24;
-  const rawSegmentHours = Math.max(1, Math.floor(safeFinite(config.segmentHours, 24)));
-  const segmentHours = Math.min(maxConfigSegmentHours, rawSegmentHours);
-  let segmentClamped = false;
-
-  const perEntryBytes = Math.max(10, Math.floor(safeFinite(config.perEntryBytes, 50)));
+  const globalSegmentHours = Math.max(1, Math.floor(safeFinite(config.segmentHours, 24)));
+  const perEntryBytes = Math.max(10, Math.floor(safeFinite(config.perEntryBytes, UNIFIED_ENTRY_BYTES.value)));
   const headroomPct = Math.max(0, Math.min(200, safeFinite(config.headroomPct, 30)));
-  const factor = 1 + headroomPct / 100;
+  const headroomFactor = 1 + headroomPct / 100;
   const storageSizeGb = Math.max(0.1, safeFinite(config.storageSizeGb, 32));
   const storageCapMb = storageSizeGb * 1024;
 
-  // 2. Data Logs Setup
   const dataLogConfigs =
     config.dataLogs && config.dataLogs.length > 0
       ? config.dataLogs
       : [{ id: 'default_data_log', name: 'Trend_Logs', enabled: true }];
 
-  // 3. Alarm Logs Setup (respect includeAlarms === false)
-  let alarmLogConfigs = config.includeAlarms === false ? [] : config.alarmLogs;
-  if (config.includeAlarms !== false && !alarmLogConfigs) {
-    if (safeFinite(config.alarmsPerDay, 0) > 0) {
-      alarmLogConfigs = [
-        {
-          id: 'alarms_log',
-          name: 'Alarms_log',
-          entriesPerDay: Math.max(0, safeFinite(config.alarmsPerDay, 0)),
-          enabled: true,
-        },
-      ];
-    } else {
-      alarmLogConfigs = [];
-    }
-  }
-  const safeAlarmLogConfigs = alarmLogConfigs || [];
+  const alarmLogConfigs =
+    config.includeAlarms === false
+      ? []
+      : (config.alarmLogs ??
+        (safeFinite(config.alarmsPerDay, 0) > 0
+          ? [
+              {
+                id: 'alarms_log',
+                name: 'Alarms_log',
+                entriesPerDay: safeFinite(config.alarmsPerDay, 0),
+                enabled: true,
+              },
+            ]
+          : []));
 
   const logItems: CalculatedLogItem[] = [];
-  const enabledDataTagsForNetwork: UnifiedTag[] = [];
+  const networkTags: UnifiedTag[] = [];
   let totalRatePerSec = 0;
   let totalTagsCount = 0;
   let hasSubMinCycleTag = false;
+  let segmentClamped = false;
 
-  // 4. Calculate each Data Log
-  dataLogConfigs.forEach((dl, index) => {
-    const assignedTags = tags.filter((tItem) => {
-      if (dataLogConfigs.length === 1) return true;
-      if (tItem.dataLogId) return tItem.dataLogId === dl.id;
-      return index === 0;
+  const pushLog = (params: {
+    id: string;
+    name: string;
+    category: CalculatedLogItem['category'];
+    categoryNameRu: string;
+    categoryNameEn: string;
+    tagCount?: number;
+    entriesPerDay: number;
+    bytesPerDay: number;
+    ratePerSec: number;
+    retentionDays?: number;
+    segmentHours?: number;
+    overheadMb: number;
+    enabled: boolean;
+  }) => {
+    const logRetention = Math.max(1, Math.floor(safeFinite(params.retentionDays, retentionDays)));
+    const wantedHours = Math.max(1, Math.floor(safeFinite(params.segmentHours, globalSegmentHours)));
+    const segmentHours = Math.min(logRetention * 24, wantedHours);
+    if (params.enabled && wantedHours > segmentHours) segmentClamped = true;
+
+    const size = sizeSegmentedLog({
+      bytesPerDay: params.bytesPerDay,
+      hasEntries: params.enabled && params.entriesPerDay > 0,
+      retentionDays: logRetention,
+      segmentHours,
+      headroomFactor,
+      overheadMb: params.overheadMb,
+      isMssql,
+      sqlLimitGb,
     });
 
+    if (params.enabled) totalRatePerSec += params.ratePerSec;
+    logItems.push({
+      id: params.id,
+      name: params.name,
+      category: params.category,
+      categoryNameRu: params.categoryNameRu,
+      categoryNameEn: params.categoryNameEn,
+      tagCount: params.tagCount,
+      entriesPerDay: params.entriesPerDay,
+      retentionDays: logRetention,
+      segmentHours,
+      totalSegments: size.totalSegments,
+      rawSegmentMb: size.rawSegmentMb,
+      sqliteSegmentMb: size.segmentMb,
+      totalLogMb: size.totalLogMb,
+      totalLogGb: size.totalLogMb / 1024,
+      storageOccupancyPct: (size.totalLogMb / storageCapMb) * 100,
+      enabled: params.enabled,
+      dailyRawBytes: params.enabled ? params.bytesPerDay : 0,
+      segmentMdfGb: size.segmentMdfGb,
+      expressSegmentExceeded: size.expressSegmentExceeded ?? false,
+      logLimitExceeded:
+        size.totalLogMb > specs.maxLogSizeMb || params.entriesPerDay * logRetention > maxEntriesPerLog,
+    });
+  };
+
+  // 1. Data logs
+  const tagsByLog = groupByLog(tags, dataLogConfigs, (tag) => tag.dataLogId);
+  dataLogConfigs.forEach((dl, index) => {
     const isEnabled = dl.enabled !== false;
-    let dlRatePerSec = 0;
-    let dlTagCount = 0;
-    let dlWeightedBytesPerSec = 0;
+    let ratePerSec = 0;
+    let bytesPerSec = 0;
+    let count = 0;
 
     if (isEnabled) {
-      assignedTags.forEach((tag) => {
-        const count = Math.max(0, Math.floor(safeFinite(tag.count, 0)));
-        if (count === 0) return;
-
-        enabledDataTagsForNetwork.push(tag);
-
-        const rawCycleSec = safeFinite(tag.cycleSec, 1);
-        const cycleFactor = Math.max(1, safeFinite(tag.cycleFactor, 1));
-        const effectiveCycle = Math.max(0.01, rawCycleSec * cycleFactor);
-
-        if (tag.mode === 'cyclic' && effectiveCycle < specs.minCycleSec) {
+      (tagsByLog.get(dl.id) || []).forEach((tag) => {
+        const qty = tagCount(tag);
+        if (qty === 0) return;
+        networkTags.push(tag);
+        if (tag.mode === 'cyclic' && effectiveCycleSec(tag.cycleSec, tag.cycleFactor) < specs.minCycleSec) {
           hasSubMinCycleTag = true;
         }
-
-        let baseRate = 0;
-        if (tag.mode === 'cyclic') {
-          baseRate = 1 / effectiveCycle;
-        } else if (tag.mode === 'ondemand') {
-          const explicitRate = safeFinite(tag.entriesPerSec, 0.02);
-          baseRate = explicitRate > 0 ? explicitRate : 0.02;
-        } else {
-          // onchange: honor explicit entriesPerSec (including 0)
-          baseRate = Math.max(0, safeFinite(tag.entriesPerSec, 0.0167));
-        }
-
-        // Apply ONLY smoothing/limits reduction once (never re-apply loggingMode baseline!)
-        const secondaryReduction = calculateSmoothingAndLimitsFactor({
-          loggingMode: tag.mode,
-          cycleSec: rawCycleSec > 0 ? rawCycleSec : 1,
-          cycleFactor,
-          smoothingMode: tag.smoothingMode || 'no_smoothing',
-          smoothingDelta: tag.smoothingDelta,
-          limitScope: tag.limitScope || 'no_limits',
-          maxTimeSec: tag.maxTimeSec,
-          minTimeSec: tag.minTimeSec,
-        });
-
-        const rate = baseRate * secondaryReduction;
-        const entryBytes = getDataTypeBytes(tag.dataType, perEntryBytes);
-        dlRatePerSec += rate * count;
-        dlTagCount += count;
-        dlWeightedBytesPerSec += rate * count * entryBytes;
+        ratePerSec += unifiedLoggingRate(tag) * qty;
+        bytesPerSec += unifiedTagBytesPerSec(tag, perEntryBytes);
+        count += qty;
       });
     }
 
-    const dlEntriesPerDay = Math.round(dlRatePerSec * 86400);
-    const dlBytesPerDay = dlWeightedBytesPerSec * 86400;
-    const dlRetentionDays = Math.max(1, Math.floor(safeFinite(dl.retentionDays, retentionDays)));
-    const dlMaxSegmentHours = dlRetentionDays * 24;
-    const dlRawSegmentHours = Math.max(1, Math.floor(safeFinite(dl.segmentHours, rawSegmentHours)));
-    const dlSegmentHours = Math.min(dlMaxSegmentHours, dlRawSegmentHours);
-    if (isEnabled && dlRawSegmentHours > dlMaxSegmentHours) {
-      segmentClamped = true;
-    }
-
-    const dlSegmentsPerDay = 24 / dlSegmentHours;
-    const dlBytesPerSegment = dlSegmentsPerDay > 0 ? (dlBytesPerDay / dlSegmentsPerDay) * factor : 0;
-    const dlRawSegmentMb = dlBytesPerSegment / (1024 * 1024);
-
-    let dlAllocatedSegmentMb = 0;
-    let dlTotalSegments = 0;
-    let dlTotalLogMb = 0;
-    let segmentMdfGb: number | undefined;
-    let expressSegmentExceeded = false;
-
-    if (dlEntriesPerDay > 0 && isEnabled) {
-      dlTotalSegments = Math.max(1, Math.ceil((dlRetentionDays * 24) / dlSegmentHours));
-      if (isMssql) {
-        // MS SQL Server segment (.mdf): raw data + 12 MB SQL file header overhead
-        dlAllocatedSegmentMb = Number((dlRawSegmentMb + 12).toFixed(2));
-        segmentMdfGb = dlAllocatedSegmentMb / 1024;
-        expressSegmentExceeded = sqlEdition === 'express' && segmentMdfGb > 10;
-        dlTotalLogMb = dlAllocatedSegmentMb * dlTotalSegments;
-      } else {
-        // SQLite WAL: discrete 4 MB multiples, min 4 MB, circular buffer >= 3 segments
-        dlAllocatedSegmentMb = Math.max(4, Math.ceil(dlRawSegmentMb / 4) * 4);
-        dlTotalLogMb = dlAllocatedSegmentMb * Math.max(3, dlTotalSegments);
-      }
-    }
-
-    const dlTotalLogGb = dlTotalLogMb / 1024;
-    const dlOccupancyPct = (dlTotalLogMb / storageCapMb) * 100;
-
-    logItems.push({
+    totalTagsCount += count;
+    pushLog({
       id: dl.id,
       name: dl.name || `DataLog_${index + 1}`,
       category: 'data',
       categoryNameRu: 'Журнал данных (Data log)',
       categoryNameEn: 'Data log',
-      tagCount: dlTagCount,
-      entriesPerDay: dlEntriesPerDay,
-      retentionDays: dlRetentionDays,
-      segmentHours: dlSegmentHours,
-      totalSegments: dlTotalSegments,
-      rawSegmentMb: dlRawSegmentMb,
-      sqliteSegmentMb: dlAllocatedSegmentMb,
-      totalLogMb: dlTotalLogMb,
-      totalLogGb: dlTotalLogGb,
-      storageOccupancyPct: dlOccupancyPct,
+      tagCount: count,
+      entriesPerDay: Math.round(ratePerSec * 86400),
+      bytesPerDay: bytesPerSec * 86400,
+      ratePerSec,
+      retentionDays: dl.retentionDays,
+      segmentHours: dl.segmentHours,
+      overheadMb: overhead.data,
       enabled: isEnabled,
-      dailyRawBytes: isEnabled ? dlBytesPerDay : 0,
-      segmentMdfGb,
-      expressSegmentExceeded,
     });
-
-    if (isEnabled) {
-      totalRatePerSec += dlRatePerSec;
-      totalTagsCount += dlTagCount;
-    }
   });
 
-  // 5. Calculate each Alarm Log
-  safeAlarmLogConfigs.forEach((al, index) => {
+  // 2. Alarm logs: manual background rate plus the detailed alarm table
+  const alarmsByLog = groupByLog(config.alarmTags || [], alarmLogConfigs, (at) => at.alarmLogId);
+  alarmLogConfigs.forEach((al, index) => {
     const isEnabled = al.enabled !== false;
-    const matchingAlarmTags = (config.alarmTags || []).filter((at) =>
-      at.alarmLogId ? at.alarmLogId === al.id : index === 0
-    );
-    const alarmTagsEntriesPerDay = matchingAlarmTags.reduce((sum, at) => {
-      const cnt = Math.max(0, Math.floor(safeFinite(at.count, 1)));
-      const ev = Math.max(0, safeFinite(at.eventsPerDay, 0));
-      return sum + ev * cnt;
-    }, 0);
-    const totalAlarmTagCount = matchingAlarmTags.reduce(
-      (sum, at) => sum + Math.max(0, Math.floor(safeFinite(at.count, 1))),
+    const assigned = alarmsByLog.get(al.id) || [];
+    const fromTable = assigned.reduce(
+      (sum, at) => sum + Math.max(0, safeFinite(at.eventsPerDay, 0)) * safeCount(at.count, 1),
       0
     );
-
-    const baseManualEntries = Math.max(0, Math.floor(safeFinite(al.entriesPerDay, 0)));
-    const totalEventsPerDay = Math.round(alarmTagsEntriesPerDay + baseManualEntries);
-    const alEntriesPerDay = isEnabled ? totalEventsPerDay : 0;
-
-    // Average Unified alarm record ~180 B (text, timestamps, state, values)
-    const alBytesPerDay = alEntriesPerDay * 180;
-    const alRetentionDays = Math.max(1, Math.floor(safeFinite(al.retentionDays, retentionDays)));
-    const alMaxSegmentHours = alRetentionDays * 24;
-    const alRawSegmentHours = Math.max(1, Math.floor(safeFinite(al.segmentHours, rawSegmentHours)));
-    const alSegmentHours = Math.min(alMaxSegmentHours, alRawSegmentHours);
-    if (isEnabled && alRawSegmentHours > alMaxSegmentHours) {
-      segmentClamped = true;
-    }
-    const alSegmentsPerDay = 24 / alSegmentHours;
-    const alBytesPerSegment = alSegmentsPerDay > 0 ? (alBytesPerDay / alSegmentsPerDay) * factor : 0;
-    const alRawSegmentMb = alBytesPerSegment / (1024 * 1024);
-
-    let alAllocatedSegmentMb = 0;
-    let alTotalSegments = 0;
-    let alTotalLogMb = 0;
-    let segmentMdfGb: number | undefined;
-    let expressSegmentExceeded = false;
-
-    if (alEntriesPerDay > 0 && isEnabled) {
-      alTotalSegments = Math.max(1, Math.ceil((alRetentionDays * 24) / alSegmentHours));
-      if (isMssql) {
-        alAllocatedSegmentMb = Number((alRawSegmentMb + 12).toFixed(2));
-        segmentMdfGb = alAllocatedSegmentMb / 1024;
-        expressSegmentExceeded = sqlEdition === 'express' && segmentMdfGb > 10;
-        alTotalLogMb = alAllocatedSegmentMb * alTotalSegments;
-      } else {
-        alAllocatedSegmentMb = Math.max(4, Math.ceil(alRawSegmentMb / 4) * 4);
-        alTotalLogMb = alAllocatedSegmentMb * Math.max(3, alTotalSegments);
-      }
-    }
-
-    logItems.push({
+    const entriesPerDay = isEnabled ? Math.round(fromTable + safeCount(al.entriesPerDay)) : 0;
+    pushLog({
       id: al.id,
       name: al.name || `AlarmLog_${index + 1}`,
       category: 'alarm',
       categoryNameRu: 'Журнал тревог (Alarm log)',
       categoryNameEn: 'Alarm log',
-      tagCount: totalAlarmTagCount,
-      entriesPerDay: alEntriesPerDay,
-      retentionDays: alRetentionDays,
-      segmentHours: alSegmentHours,
-      totalSegments: alTotalSegments,
-      rawSegmentMb: alRawSegmentMb,
-      sqliteSegmentMb: alAllocatedSegmentMb,
-      totalLogMb: alTotalLogMb,
-      totalLogGb: alTotalLogMb / 1024,
-      storageOccupancyPct: (alTotalLogMb / storageCapMb) * 100,
+      tagCount: assigned.reduce((sum, at) => sum + safeCount(at.count, 1), 0),
+      entriesPerDay,
+      bytesPerDay: entriesPerDay * alarmBytes,
+      ratePerSec: entriesPerDay / 86400,
+      retentionDays: al.retentionDays,
+      segmentHours: al.segmentHours,
+      overheadMb: overhead.alarm,
       enabled: isEnabled,
-      dailyRawBytes: isEnabled ? alBytesPerDay : 0,
-      segmentMdfGb,
-      expressSegmentExceeded,
     });
-
-    if (isEnabled) {
-      totalRatePerSec += alEntriesPerDay / 86400;
-    }
   });
 
-  // 6. Audit Trail (GMP / 21 CFR Part 11)
+  // 3. Audit Trail (GMP / 21 CFR Part 11)
   if (config.includeAudit) {
-    const auditEntriesPerDay = Math.max(0, Math.floor(safeFinite(config.auditEntriesPerDay, 0)));
-    const auditBytesPerDay = auditEntriesPerDay * 250;
-    const auditRetentionDays = retentionDays;
-    const auditSegmentHours = segmentHours;
-    if (rawSegmentHours > maxConfigSegmentHours) {
-      segmentClamped = true;
-    }
-    const auditSegmentsPerDay = 24 / auditSegmentHours;
-    const auditBytesPerSegment = auditSegmentsPerDay > 0 ? (auditBytesPerDay / auditSegmentsPerDay) * factor : 0;
-    const auditRawSegmentMb = auditBytesPerSegment / (1024 * 1024);
-
-    let auditAllocatedSegmentMb = 0;
-    let auditTotalSegments = 0;
-    let auditTotalLogMb = 0;
-    let segmentMdfGb: number | undefined;
-    let expressSegmentExceeded = false;
-
-    if (auditEntriesPerDay > 0) {
-      auditTotalSegments = Math.max(1, Math.ceil((auditRetentionDays * 24) / auditSegmentHours));
-      if (isMssql) {
-        auditAllocatedSegmentMb = Number((auditRawSegmentMb + 12).toFixed(2));
-        segmentMdfGb = auditAllocatedSegmentMb / 1024;
-        expressSegmentExceeded = sqlEdition === 'express' && segmentMdfGb > 10;
-        auditTotalLogMb = auditAllocatedSegmentMb * auditTotalSegments;
-      } else {
-        auditAllocatedSegmentMb = Math.max(4, Math.ceil(auditRawSegmentMb / 4) * 4);
-        auditTotalLogMb = auditAllocatedSegmentMb * Math.max(3, auditTotalSegments);
-      }
-    }
-
-    logItems.push({
+    const entriesPerDay = safeCount(config.auditEntriesPerDay);
+    pushLog({
       id: 'audit_trail',
       name: 'Audit_Trail',
       category: 'audit',
       categoryNameRu: 'Электронный аудит (Audit Trail)',
       categoryNameEn: 'Audit Trail',
-      entriesPerDay: auditEntriesPerDay,
-      retentionDays: auditRetentionDays,
-      segmentHours: auditSegmentHours,
-      totalSegments: auditTotalSegments,
-      rawSegmentMb: auditRawSegmentMb,
-      sqliteSegmentMb: auditAllocatedSegmentMb,
-      totalLogMb: auditTotalLogMb,
-      totalLogGb: auditTotalLogMb / 1024,
-      storageOccupancyPct: (auditTotalLogMb / storageCapMb) * 100,
+      entriesPerDay,
+      bytesPerDay: entriesPerDay * alarmBytes,
+      ratePerSec: entriesPerDay / 86400,
+      overheadMb: overhead.alarm,
       enabled: true,
-      dailyRawBytes: auditBytesPerDay,
-      segmentMdfGb,
-      expressSegmentExceeded,
     });
-
-    totalRatePerSec += auditEntriesPerDay / 86400;
   }
 
-  // 7. Summary Metrics
+  // 4. Totals
   const activeLogItems = logItems.filter((i) => i.enabled && i.totalLogMb > 0);
-  const rawTotalMdfMb = activeLogItems.reduce((acc, item) => acc + item.totalLogMb, 0);
-  const sqlLdfMb = isMssql ? rawTotalMdfMb * 0.25 : 0;
-  const sqlLdfGb = sqlLdfMb / 1024;
-  const totalStorageUsedMb = rawTotalMdfMb + sqlLdfMb;
+  const totalLogsMb = activeLogItems.reduce((acc, item) => acc + item.totalLogMb, 0);
+  const sqlLdfMb = isMssql ? totalLogsMb * LDF_SHARE : 0;
+  const totalStorageUsedMb = totalLogsMb + sqlLdfMb;
   const totalStorageUsedGb = totalStorageUsedMb / 1024;
   const storageOccupancyPct = (totalStorageUsedMb / storageCapMb) * 100;
-  const sqlExpressLimitExceeded = isMssql && activeLogItems.some((i) => i.expressSegmentExceeded);
-
-  const totalEntriesPerDay = Math.round(
-    logItems.reduce((acc, item) => (item.enabled ? acc + item.entriesPerDay : acc), 0)
+  const sqlExpressLimitExceeded = activeLogItems.some((i) => i.expressSegmentExceeded);
+  const totalSegmentsAllLogs = activeLogItems.reduce((acc, item) => acc + item.totalSegments, 0);
+  const totalEntriesPerDay = logItems.reduce(
+    (acc, item) => (item.enabled ? acc + item.entriesPerDay : acc),
+    0
   );
-  const totalEntriesPerSec = totalRatePerSec;
+  const largest = activeLogItems.reduce<CalculatedLogItem | undefined>(
+    (max, cur) =>
+      !max ||
+      cur.sqliteSegmentMb > max.sqliteSegmentMb ||
+      (cur.sqliteSegmentMb === max.sqliteSegmentMb && cur.rawSegmentMb > max.rawSegmentMb)
+        ? cur
+        : max,
+    undefined
+  );
 
-  const maxSegmentLog =
-    activeLogItems.length > 0
-      ? activeLogItems.reduce(
-          (max, cur) =>
-            cur.sqliteSegmentMb > max.sqliteSegmentMb ||
-            (cur.sqliteSegmentMb === max.sqliteSegmentMb && cur.rawSegmentMb > max.rawSegmentMb)
-              ? cur
-              : max,
-          activeLogItems[0]
-        )
-      : logItems.find((i) => i.category === 'data') || logItems[0];
+  // 5. Flash wear: bytes really written, x1.5 for the SQLite write-ahead log
+  const dailyRawBytes = activeLogItems.reduce((acc, item) => acc + (item.dailyRawBytes || 0), 0);
+  const writeAmplification = isMssql ? 1 + LDF_SHARE : 1.5;
+  const flash = estimateFlashLife({
+    medium: config.storageMedium,
+    nandClass: config.nandClass,
+    capacityGb: storageSizeGb,
+    dailyWrittenGb: (dailyRawBytes * headroomFactor * writeAmplification) / (1024 * MB),
+    isPcRt: specs.isPcRt,
+    isOverflow: storageOccupancyPct > 100,
+  });
 
-  const rawSegmentMb = maxSegmentLog ? maxSegmentLog.rawSegmentMb : 0;
-  const sqliteSegmentMb = maxSegmentLog ? maxSegmentLog.sqliteSegmentMb : 0;
-  const totalSegments = maxSegmentLog ? maxSegmentLog.totalSegments : 0;
-  const totalLogMb = totalStorageUsedMb;
-  const totalLogGb = totalLogMb / 1024;
+  const trafficStatus: UnifiedResult['trafficStatus'] =
+    totalRatePerSec > specs.maxRateCrit
+      ? 'critical'
+      : totalRatePerSec > specs.maxRateWarn
+        ? 'warning'
+        : 'safe';
 
-  // 8. Flash Wear & Endurance (actual written bytes * 1.5x SQLite WAL amplification, NOT 4 MB ceiling!)
-  const totalDailyRawBytes = activeLogItems.reduce((acc, item) => acc + (item.dailyRawBytes || 0), 0);
-  const totalDailyWriteMb = (totalDailyRawBytes * factor) / (1024 * 1024);
-  const walAmplification = isMssql ? 1.25 : 1.5;
-  const dailyWrittenGb = (totalDailyWriteMb * walAmplification) / 1024;
-
-  const { peCycles, maxYears } = getMediumPeCycles(config.storageMedium, config.nandClass);
-  const totalCardTbwGb = storageSizeGb * peCycles;
-  const totalCardTbwTb = totalCardTbwGb / 1024;
-  const estimatedWearPct10Y =
-    totalCardTbwGb > 0 ? Number((((dailyWrittenGb * 365 * 10) / totalCardTbwGb) * 100).toFixed(2)) : 0;
-
-  const isOverflow = storageOccupancyPct > 100;
-  const isPcRt = specs.isPcRt;
-  const hasZeroWrites = dailyWrittenGb <= 0 || totalEntriesPerDay === 0;
-
-  let flashLifeApplicable = true;
-  let flashLifeReason: 'overflow' | 'pc_rt' | 'zero_writes' | 'ok' = 'ok';
-
-  if (isPcRt) {
-    flashLifeApplicable = false;
-    flashLifeReason = 'pc_rt';
-  } else if (isOverflow) {
-    flashLifeApplicable = false;
-    flashLifeReason = 'overflow';
-  } else if (hasZeroWrites) {
-    flashLifeApplicable = false;
-    flashLifeReason = 'zero_writes';
-  }
-
-  const estimatedFlashLifeYears = flashLifeApplicable
-    ? Math.min(maxYears, totalCardTbwGb / (dailyWrittenGb * 365))
-    : maxYears;
-
-  // 9. Traffic status per model/backend limits
-  let trafficStatus: 'safe' | 'warning' | 'critical' = 'safe';
-  if (totalEntriesPerSec > specs.maxRateCrit) {
-    trafficStatus = 'critical';
-  } else if (totalEntriesPerSec > specs.maxRateWarn) {
-    trafficStatus = 'warning';
-  }
-
-  // Rule of 3 segments (SQLite ring buffer)
   const rule3SegmentsValid =
     isMssql ||
-    totalEntriesPerDay === 0 ||
     logItems.filter((i) => i.enabled && i.entriesPerDay > 0).every((i) => i.totalSegments >= 3);
 
-  // 10. Warnings & Siemens System Limits
-  const warnings: string[] = [];
+  // 6. Messages
+  const issues = new IssueCollector(lang);
+  const num = (n: number) => Math.round(n).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US');
 
   if (segmentClamped) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Период одного сегмента не может превышать срок хранения архива. Значение ограничено сроком хранения.'
-        : 'Segment duration cannot exceed total retention. Segment duration was clamped to retention.'
+    issues.warn(
+      'Период сегмента не может быть больше срока хранения. В расчёте он ограничен сроком хранения.',
+      'Segment duration cannot exceed the retention. It was clamped to the retention.'
     );
   }
 
-  if (totalTagsCount > specs.maxLoggingTags) {
-    warnings.push(
-      lang === 'ru'
-        ? `Превышен лимит тегов архивации для ${specs.labelRu}: ${totalTagsCount} из макс. ${specs.maxLoggingTags}.`
-        : `Exceeded logging tag limit for ${specs.labelEn}: ${totalTagsCount} of max ${specs.maxLoggingTags}.`
+  if (totalTagsCount > specs.maxLoggingTags && specs.isPcRt) {
+    // Siemens ties the tag count of PC Runtime to the license, so this is only a guideline
+    issues.warn(
+      `Тегов архивации ${num(totalTagsCount)}, ориентир калькулятора для ${specs.labelRu}: ${num(specs.maxLoggingTags)}. Проверьте лицензию и производительность.`,
+      `Logging tags: ${num(totalTagsCount)}, the calculator guideline for ${specs.labelEn} is ${num(specs.maxLoggingTags)}. Check the license and performance.`
+    );
+  } else if (totalTagsCount > specs.maxLoggingTags) {
+    issues.critical(
+      `Тегов архивации ${num(totalTagsCount)}, лимит ${specs.labelRu}: ${num(specs.maxLoggingTags)}.`,
+      `Logging tags: ${num(totalTagsCount)}, the ${specs.labelEn} limit is ${num(specs.maxLoggingTags)}.`
     );
   }
 
   const enabledLogsCount = logItems.filter((i) => i.enabled).length;
   if (enabledLogsCount > specs.maxLogs) {
-    warnings.push(
-      lang === 'ru'
-        ? `Превышено число архивов для ${specs.labelRu}: ${enabledLogsCount} из макс. ${specs.maxLogs}.`
-        : `Exceeded log count for ${specs.labelEn}: ${enabledLogsCount} of max ${specs.maxLogs}.`
+    issues.critical(
+      `Архивов ${enabledLogsCount}, лимит ${specs.labelRu}: ${specs.maxLogs}.`,
+      `Logs: ${enabledLogsCount}, the ${specs.labelEn} limit is ${specs.maxLogs}.`
     );
   }
 
-  const maxSegsAnyLog = Math.max(0, ...activeLogItems.map((i) => i.totalSegments));
-  if (maxSegsAnyLog > specs.maxSegmentsPerLog) {
-    warnings.push(
-      lang === 'ru'
-        ? `Превышен лимит сегментов в одном архиве: ${maxSegsAnyLog} (макс. ${specs.maxSegmentsPerLog} в WinCC Unified). Увеличьте период сегмента.`
-        : `Exceeded max segments per log: ${maxSegsAnyLog} (max ${specs.maxSegmentsPerLog} in WinCC Unified). Increase segment duration.`
+  activeLogItems.forEach((item) => {
+    if (item.totalLogMb > specs.maxLogSizeMb) {
+      issues.critical(
+        `Архив "${item.name}": ${num(item.totalLogMb)} МБ, а на Unified Basic журнал и сегмент не могут быть больше ${specs.maxLogSizeMb} МБ. Сократите срок хранения или число записей.`,
+        `Log "${item.name}": ${num(item.totalLogMb)} MB, but a log and a segment on Unified Basic may not exceed ${specs.maxLogSizeMb} MB. Reduce the retention or the number of records.`
+      );
+    }
+    const entries = item.entriesPerDay * item.retentionDays;
+    if (entries > maxEntriesPerLog) {
+      const realDays = maxEntriesPerLog / item.entriesPerDay;
+      issues.critical(
+        `Архив "${item.name}": нужно ${num(entries)} записей, а в TIA Portal V17 и старше лимит ${num(maxEntriesPerLog)} на журнал вместе с сегментами. Сохранится ${formatRetention(realDays, 'ru')}.`,
+        `Log "${item.name}": ${num(entries)} records needed, but TIA Portal V17 and older allow ${num(maxEntriesPerLog)} per log including all segments. Only ${formatRetention(realDays, 'en')} will be kept.`
+      );
+    }
+  });
+
+  if (totalSegmentsAllLogs > specs.maxSegments) {
+    issues.critical(
+      `Сегментов во всех архивах ${num(totalSegmentsAllLogs)}, предел MS SQL Server: ${num(specs.maxSegments)}. Увеличьте период сегмента.`,
+      `Segments in all logs: ${num(totalSegmentsAllLogs)}, the MS SQL Server limit is ${num(specs.maxSegments)}. Increase the segment duration.`
+    );
+  } else if (totalSegmentsAllLogs > specs.recommendedSegments) {
+    issues.warn(
+      `Сегментов во всех архивах ${num(totalSegmentsAllLogs)}. Siemens рекомендует не больше ${num(specs.recommendedSegments)}. Увеличьте период сегмента.`,
+      `Segments in all logs: ${num(totalSegmentsAllLogs)}. Siemens recommends at most ${num(specs.recommendedSegments)}. Increase the segment duration.`
     );
   }
 
   if (hasSubMinCycleTag) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Обнаружен циклический тег с периодом ниже 500 мс (минимальный цикл архивации WinCC Unified по документации Siemens).'
-        : 'Found a cyclic tag faster than 500 ms (the minimum WinCC Unified logging cycle per Siemens specs).'
+    issues.critical(
+      'Есть циклический тег быстрее 500 мс. Это минимальный цикл архивации WinCC Unified.',
+      'Found a cyclic tag faster than 500 ms, the shortest WinCC Unified logging cycle.'
     );
   }
 
-  const normalizedMedium = normalizeStorageMedium(config.storageMedium);
-  if (specs.isBasic && ['sd_2g', 'sd_32g_indoor', 'sd_32g_outdoor', 'sd_custom_x51', 'sd_custom'].includes(normalizedMedium)) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Панели SIMATIC Unified Basic не имеют слота SD-карт. Используйте USB-накопитель.'
-        : 'SIMATIC Unified Basic panels have no SD card slot. Select a USB drive.'
+  const medium = normalizeStorageMedium(config.storageMedium);
+  if (specs.isBasic && medium.startsWith('sd_')) {
+    issues.critical(
+      'У панелей SIMATIC Unified Basic нет слота SD. Выберите USB-накопитель.',
+      'SIMATIC Unified Basic panels have no SD card slot. Select a USB drive.'
     );
   }
 
   if (sqlExpressLimitExceeded) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Критично: размер одного сегмента SQL Server превышает предел 10 ГБ для SQL Server Express. Уменьшите период сегмента или перейдите на SQL Server Standard.'
-        : 'Critical: a single SQL Server segment exceeds the 10 GB SQL Server Express limit. Shorten segment duration or upgrade to SQL Server Standard.'
+    issues.critical(
+      `Сегмент SQL Server больше предела Express (${sqlLimitGb} ГБ на базу). Сократите период сегмента или возьмите SQL Server Standard.`,
+      `A SQL Server segment exceeds the Express limit (${sqlLimitGb} GB per database). Shorten the segment or use SQL Server Standard.`
     );
   }
 
   if (trafficStatus === 'critical') {
-    warnings.push(
-      lang === 'ru'
-        ? specs.isPcRt && !isMssql
-          ? `Нагрузка превышает ${specs.maxRateCrit} зап/с для SQLite. Переключите базу PC Runtime на Microsoft SQL Server.`
-          : `Нагрузка превышает ${specs.maxRateCrit} зап/с для ${specs.labelRu}. Увеличьте циклы опроса или используйте сглаживание.`
-        : specs.isPcRt && !isMssql
-        ? `Load exceeds ${specs.maxRateCrit} rec/s for SQLite. Switch PC Runtime storage backend to Microsoft SQL Server.`
-        : `Load exceeds ${specs.maxRateCrit} rec/s for ${specs.labelEn}. Increase acquisition cycles or enable smoothing.`
-    );
+    if (specs.isPcRt && !isMssql) {
+      issues.critical(
+        `Нагрузка выше ${specs.maxRateCrit} зап/с: для такого потока Siemens рекомендует Microsoft SQL Server вместо SQLite.`,
+        `Load exceeds ${specs.maxRateCrit} rec/s: Siemens recommends Microsoft SQL Server instead of SQLite for this load.`
+      );
+    } else {
+      issues.critical(
+        `Нагрузка выше ${num(specs.maxRateCrit)} зап/с для ${specs.labelRu}. Увеличьте циклы или включите сглаживание.`,
+        `Load exceeds ${num(specs.maxRateCrit)} rec/s for ${specs.labelEn}. Use longer cycles or smoothing.`
+      );
+    }
   } else if (trafficStatus === 'warning') {
-    warnings.push(
-      lang === 'ru'
-        ? `Повышенная нагрузка (${specs.maxRateWarn}-${specs.maxRateCrit} зап/с). Контролируйте загрузку CPU в Runtime.`
-        : `Elevated logging load (${specs.maxRateWarn}-${specs.maxRateCrit} rec/s). Monitor Runtime CPU utilization.`
+    issues.warn(
+      `Повышенная нагрузка (${num(specs.maxRateWarn)}-${num(specs.maxRateCrit)} зап/с). Следите за загрузкой CPU в Runtime.`,
+      `Elevated load (${num(specs.maxRateWarn)}-${num(specs.maxRateCrit)} rec/s). Monitor Runtime CPU usage.`
     );
   }
 
-  if (!isMssql && totalEntriesPerDay > 0 && !rule3SegmentsValid) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Нарушено правило кольцевого буфера SQLite: срок хранения должен вмещать минимум 3 сегмента. Уменьшите период сегмента или увеличьте срок хранения.'
-        : 'SQLite ring buffer rule violated: retention must span at least 3 segments. Reduce segment duration or increase retention.'
+  if (totalEntriesPerDay > 0 && !rule3SegmentsValid) {
+    issues.warn(
+      'В сроке хранения меньше 3 сегментов. При смене сегмента пропадёт большая часть истории. Уменьшите период сегмента.',
+      'The retention spans fewer than 3 segments. Most of the history is lost when a segment rolls over. Reduce the segment duration.'
     );
   }
 
-  if (totalEntriesPerDay > 0 && totalStorageUsedMb > storageCapMb) {
-    warnings.push(
-      lang === 'ru'
-        ? `Критично: суммарный объем архивов (${totalStorageUsedGb.toFixed(2)} GB) превышает емкость носителя (${storageSizeGb} GB).`
-        : `Critical: total archive size (${totalStorageUsedGb.toFixed(2)} GB) exceeds storage capacity (${storageSizeGb} GB).`
+  if (totalStorageUsedMb > storageCapMb) {
+    issues.critical(
+      `Архивы (${totalStorageUsedGb.toFixed(2)} ГБ) не помещаются на носитель (${storageSizeGb} ГБ).`,
+      `The archives (${totalStorageUsedGb.toFixed(2)} GB) exceed the storage capacity (${storageSizeGb} GB).`
     );
   } else if (storageOccupancyPct > 85) {
-    warnings.push(
-      lang === 'ru'
-        ? `Архивы занимают ${storageOccupancyPct.toFixed(0)}% емкости носителя. Выберите накопитель большего объема.`
-        : `Archives occupy ${storageOccupancyPct.toFixed(0)}% of storage capacity. Choose a larger medium.`
+    issues.warn(
+      `Архивы займут ${storageOccupancyPct.toFixed(0)}% носителя. Выберите накопитель большего объёма.`,
+      `The archives take ${storageOccupancyPct.toFixed(0)}% of the medium. Choose a larger one.`
     );
   }
 
-  if (!specs.isPcRt && flashLifeApplicable && estimatedFlashLifeYears < 3 && totalEntriesPerDay > 0) {
-    warnings.push(
-      lang === 'ru'
-        ? `Износ Flash-памяти: расчетный ресурс составляет ${estimatedFlashLifeYears.toFixed(1)} г. Рекомендуется промышленный носитель (SLC/pSLC) с PLP или сетевой архив (SMB/NAS).`
-        : `Flash wear alert: estimated lifespan is ${estimatedFlashLifeYears.toFixed(1)} years. Use industrial SLC/pSLC media with PLP or network archiving (SMB/NAS).`
+  if (flash.flashLifeApplicable && flash.estimatedFlashLifeYears < 3) {
+    issues.critical(
+      `Расчётный ресурс Flash ${flash.estimatedFlashLifeYears.toFixed(1)} г. Нужен промышленный носитель SLC/pSLC с защитой питания (PLP).`,
+      `Estimated Flash lifespan is ${flash.estimatedFlashLifeYears.toFixed(1)} years. Use industrial SLC/pSLC media with Power-Loss Protection (PLP).`
     );
   }
 
-  if (
-    !specs.isPcRt &&
-    ['sd_custom_x51', 'sd_custom', 'usb_custom'].includes(normalizedMedium) &&
-    (config.nandClass === 'tlc' || config.nandClass === 'qlc' || !config.nandClass)
-  ) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Выбран потребительский класс NAND (TLC/QLC) без аппаратной защиты от пропадания питания (PLP). При сбое 24 В возможна порча базы SQLite WAL.'
-        : 'Consumer NAND (TLC/QLC) without hardware Power-Loss Protection (PLP) risks SQLite WAL corruption during 24V power loss.'
+  if (!specs.isPcRt && ['sd_custom_x51', 'sd_custom', 'usb_custom'].includes(medium)) {
+    const nand = getEffectiveNandClass(medium, config.nandClass);
+    if (nand === 'tlc' || nand === 'qlc') {
+      issues.warn(
+        'Выбран потребительский класс NAND (TLC/QLC) без защиты от пропадания питания. При сбое 24 В возможна порча базы SQLite.',
+        'Consumer NAND (TLC/QLC) without Power-Loss Protection risks SQLite corruption during a 24 V failure.'
+      );
+    }
+  }
+
+  if (!specs.isPcRt && medium === 'sd_custom_x51' && storageSizeGb > 32) {
+    issues.warn(
+      `Слот X51, карта ${storageSizeGb} ГБ: заводской exFAT переформатируйте в NTFS или FAT32 (MBR).`,
+      `Slot X51, ${storageSizeGb} GB card: reformat the factory exFAT file system to NTFS or FAT32 (MBR).`
     );
   }
 
-  // SD Slot X51 filesystem check (Note: USB X61-X64 supports FAT32, NTFS, AND exFAT!)
-  if (!specs.isPcRt && normalizedMedium === 'sd_custom_x51' && storageSizeGb > 32) {
-    warnings.push(
-      lang === 'ru'
-        ? `Слот SD X51 (${storageSizeGb} GB): заводскую exFAT на SDXC переформатируйте в NTFS (рекомендация Siemens для SQLite WAL) или FAT32 со схемой MBR.`
-        : `SD Slot X51 (${storageSizeGb} GB): reformat factory exFAT SDXC media to NTFS (Siemens recommendation for SQLite WAL) or FAT32 (MBR).`
-    );
-  }
-
-  // ASCII-only log names
-  const invalidNameLogs = logItems.filter((i) => i.name && !/^[A-Za-z0-9_.-]+$/.test(i.name));
-  if (invalidNameLogs.length > 0) {
-    const invalidNames = invalidNameLogs.map((i) => `"${i.name}"`).join(', ');
-    warnings.push(
-      lang === 'ru'
-        ? `Имена журналов ${invalidNames} содержат кириллицу, пробелы или спецсимволы. Используйте только латиницу (A-Z, a-z, 0-9, _).`
-        : `Log names ${invalidNames} contain non-ASCII characters, spaces, or special symbols. Use Latin characters (A-Z, a-z, 0-9, _) only.`
+  const invalidNames = logItems.filter((i) => i.name && !/^[A-Za-z0-9_.-]+$/.test(i.name));
+  if (invalidNames.length > 0) {
+    const list = invalidNames.map((i) => `"${i.name}"`).join(', ');
+    issues.warn(
+      `Имена журналов ${list} содержат кириллицу, пробелы или спецсимволы. Используйте латиницу, цифры и _.`,
+      `Log names ${list} contain non-ASCII characters, spaces, or symbols. Use Latin letters, digits, and _.`
     );
   }
 
   if (totalTagsCount === 0 && totalEntriesPerDay === 0) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Список тегов пуст. Добавьте теги процесса или включите журнал тревог.'
-        : 'Tag list is empty. Add process tags or enable alarm logging.'
+    issues.warn(
+      'Список тегов пуст. Добавьте теги процесса или включите журнал тревог.',
+      'The tag list is empty. Add process tags or enable alarm logging.'
     );
   }
 
-  // ISA-18.2 / EEMUA 191 Alarm Load Assessment
-  const totalAlarmEntriesPerDay = logItems
+  const totalAlarmsPerDay = logItems
     .filter((i) => i.enabled && i.category === 'alarm')
     .reduce((sum, i) => sum + i.entriesPerDay, 0);
 
-  const alarmsPerHour = Math.round((totalAlarmEntriesPerDay / 24) * 10) / 10;
-  let isaStatus: Isa18AlarmAssessment['status'] = 'acceptable';
-  let isaLabelRu = 'Штатная нагрузка (<6 алармов/ч)';
-  let isaLabelEn = 'Acceptable (<6 alarms/hr)';
-  let isaDescRu = 'В пределах нормы ISA-18.2 / EEMUA 191 (<= 1 аларм за 10 мин).';
-  let isaDescEn = 'Within ISA-18.2 / EEMUA 191 target (<= 1 alarm per 10 min).';
-
-  if (alarmsPerHour > 30) {
-    isaStatus = 'overload';
-    isaLabelRu = 'Лавина алармов (>30/ч)';
-    isaLabelEn = 'Alarm Flood (>30/hr)';
-    isaDescRu = 'Превышен порог ISA-18.2 (Alarm Flood). Требуется рационализация и фильтрация дребезга.';
-    isaDescEn = 'Exceeds ISA-18.2 Alarm Flood threshold. Alarm rationalization and deadband filtering required.';
-  } else if (alarmsPerHour > 12) {
-    isaStatus = 'demanding';
-    isaLabelRu = 'Высокая нагрузка (12-30/ч)';
-    isaLabelEn = 'Demanding (12-30/hr)';
-    isaDescRu = '2-5 алармов за 10 минут. Риск перегрузки оператора при авариях.';
-    isaDescEn = '2-5 alarms per 10 min. Risk of operator overload during plant upsets.';
-  } else if (alarmsPerHour > 6) {
-    isaStatus = 'manageable';
-    isaLabelRu = 'Умеренная нагрузка (6-12/ч)';
-    isaLabelEn = 'Manageable (6-12/hr)';
-    isaDescRu = '1-2 аларма за 10 минут по EEMUA 191.';
-    isaDescEn = '1-2 alarms per 10 min per EEMUA 191.';
-  }
-
-  const isa18AlarmAssessment: Isa18AlarmAssessment = {
-    totalAlarmsPerDay: totalAlarmEntriesPerDay,
-    alarmsPerHour,
-    status: isaStatus,
-    labelRu: isaLabelRu,
-    labelEn: isaLabelEn,
-    descRu: isaDescRu,
-    descEn: isaDescEn,
-  };
-
   return {
     totalTags: totalTagsCount,
-    totalEntriesPerSec,
+    totalEntriesPerSec: totalRatePerSec,
     entriesPerDay: totalEntriesPerDay,
-    rawSegmentMb,
-    sqliteSegmentMb,
-    totalSegments,
-    totalLogMb,
-    totalLogGb,
+    rawSegmentMb: largest?.rawSegmentMb ?? 0,
+    sqliteSegmentMb: largest?.sqliteSegmentMb ?? 0,
+    totalSegments: largest?.totalSegments ?? 0,
+    totalLogMb: totalStorageUsedMb,
+    totalLogGb: totalStorageUsedGb,
     trafficStatus,
     rule3SegmentsValid,
     storageOccupancyPct,
-    estimatedFlashLifeYears,
-    flashLifeApplicable,
-    flashLifeReason,
-    dailyWrittenGb,
-    totalCardTbwTb,
-    peCyclesUsed: peCycles,
-    ratedPeCycles: peCycles,
-    estimatedWearPct10Y,
+    estimatedFlashLifeYears: flash.estimatedFlashLifeYears,
+    flashLifeApplicable: flash.flashLifeApplicable,
+    flashLifeReason: flash.flashLifeReason,
+    dailyWrittenGb: flash.dailyWrittenGb,
+    totalCardTbwTb: flash.totalCardTbwTb,
+    peCyclesUsed: flash.peCycles,
+    ratedPeCycles: flash.peCycles,
+    estimatedWearPct10Y: flash.estimatedWearPct10Y,
     storageBackend,
     deviceModel: specs.model,
     maxAllowedLoggingTags: specs.maxLoggingTags,
     maxAllowedLogs: specs.maxLogs,
-    sqlLdfGb,
+    sqlLdfGb: sqlLdfMb / 1024,
     sqlExpressLimitExceeded,
-    network: calculateUnifiedNetwork(enabledDataTagsForNetwork),
-    warnings,
+    totalSegmentsAllLogs,
+    maxRateWarn: specs.maxRateWarn,
+    maxRateCrit: specs.maxRateCrit,
+    network: calculateUnifiedNetwork(networkTags),
+    warnings: issues.messages,
+    issues: issues.issues,
     logItems,
     totalStorageUsedMb,
     totalStorageUsedGb,
-    isa18AlarmAssessment,
+    isa18AlarmAssessment: assessIsa18(totalAlarmsPerDay),
   };
 }

@@ -2,80 +2,84 @@
 
 import React from 'react';
 import { Language } from '../lib/types';
-import { translations } from '../lib/i18n';
+import { formatRate } from '../lib/calculator/sizingHelpers';
 
 interface TrafficGaugeProps {
   rate: number;
-  maxRate?: number;
-  warnThreshold?: number;
-  critThreshold?: number;
-  lang?: Language;
+  warnThreshold: number;
+  critThreshold: number;
+  lang: Language;
 }
 
 export const TrafficGauge: React.FC<TrafficGaugeProps> = React.memo(
-  ({ rate, maxRate = 800, warnThreshold = 300, critThreshold = 500, lang = 'ru' }) => {
-    const t = translations[lang] || translations.ru;
+  ({ rate, warnThreshold, critThreshold, lang }) => {
+    const isRu = lang === 'ru';
+    const locale = isRu ? 'ru-RU' : 'en-US';
+    const num = (value: number) => value.toLocaleString(locale);
     const safeRate = Number.isFinite(rate) && rate > 0 ? rate : 0;
-    const percentage = Math.min(100, Math.max(0, (safeRate / maxRate) * 100));
+    const maxRate = critThreshold * 1.25;
+    const position = (value: number) => Math.min(100, (value / maxRate) * 100);
 
-    let barColor = '#047857';
-    let textClass = 'text-emerald-800 dark:text-emerald-400';
-    let statusText =
-      warnThreshold === 300
-        ? t.trafficSafe
-        : `${lang === 'ru' ? 'Норма' : 'Normal'} (< ${warnThreshold})`;
-
-    if (safeRate > critThreshold) {
-      barColor = '#B91C1C';
-      textClass = 'text-red-800 dark:text-red-400';
-      statusText =
-        critThreshold === 500
-          ? t.trafficCrit
-          : `${lang === 'ru' ? 'Критично' : 'Critical'} (> ${critThreshold})`;
-    } else if (safeRate > warnThreshold) {
-      barColor = '#B45309';
-      textClass = 'text-amber-800 dark:text-amber-400';
-      statusText =
-        warnThreshold === 300 && critThreshold === 500
-          ? t.trafficWarn
-          : `${lang === 'ru' ? 'Повышенная' : 'Warning'} (${warnThreshold}-${critThreshold})`;
-    }
+    const level = safeRate > critThreshold ? 'critical' : safeRate > warnThreshold ? 'warning' : 'safe';
+    const view = {
+      safe: {
+        color: '#047857',
+        text: 'text-emerald-800 dark:text-emerald-400',
+        label: isRu ? `Нагрузка в норме (до ${num(warnThreshold)})` : `Normal load (up to ${num(warnThreshold)})`,
+      },
+      warning: {
+        color: '#B45309',
+        text: 'text-amber-800 dark:text-amber-400',
+        label: isRu
+          ? `Повышенная нагрузка (${num(warnThreshold)}-${num(critThreshold)})`
+          : `Elevated load (${num(warnThreshold)}-${num(critThreshold)})`,
+      },
+      critical: {
+        color: '#B91C1C',
+        text: 'text-red-800 dark:text-red-400',
+        label: isRu ? `Перегрузка (выше ${num(critThreshold)})` : `Overload (above ${num(critThreshold)})`,
+      },
+    }[level];
 
     return (
       <div className="workbench-panel p-4 flex flex-col gap-2 w-full">
         <div className="flex justify-between items-center gap-2 text-xs">
-          <span className={`font-semibold flex items-center gap-1.5 ${textClass}`}>
+          <span className={`font-semibold flex items-center gap-1.5 ${view.text}`}>
             <span
               className="w-2 h-2 rounded-full shrink-0"
-              style={{ backgroundColor: barColor }}
+              style={{ backgroundColor: view.color }}
               aria-hidden="true"
             />
-            {statusText}
+            {view.label}
           </span>
-          <span className="font-mono num-tabular text-slate-700 dark:text-slate-300 font-medium">
-            {safeRate.toFixed(1)} / {maxRate} {lang === 'ru' ? 'зап/с' : 'rec/s'}
+          <span className="font-mono num-tabular text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap">
+            {formatRate(safeRate)} {isRu ? 'зап/с' : 'rec/s'}
           </span>
         </div>
 
         <div
           role="meter"
-          aria-label={lang === 'ru' ? 'Скорость записи архива' : 'Archive write throughput'}
-          aria-valuenow={Math.round(safeRate)}
+          aria-label={isRu ? 'Скорость записи архива' : 'Archive write throughput'}
+          aria-valuenow={Math.min(maxRate, Math.round(safeRate))}
+          aria-valuetext={`${formatRate(safeRate)} ${isRu ? 'записей в секунду' : 'records per second'}, ${view.label}`}
           aria-valuemin={0}
           aria-valuemax={maxRate}
           className="h-2.5 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden"
         >
           <div
-            className="h-full rounded-full transition-[width] duration-300"
-            style={{ width: `${percentage}%`, backgroundColor: barColor }}
+            className="h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none"
+            style={{ width: `${position(safeRate)}%`, backgroundColor: view.color }}
           />
         </div>
 
-        <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-400 font-mono num-tabular">
-          <span>0</span>
-          <span>{warnThreshold}</span>
-          <span>{critThreshold}</span>
-          <span>{maxRate}+</span>
+        <div className="relative h-4 text-[11px] text-slate-600 dark:text-slate-400 font-mono num-tabular" aria-hidden="true">
+          <span className="absolute left-0">0</span>
+          <span className="absolute -translate-x-1/2" style={{ left: `${position(warnThreshold)}%` }}>
+            {num(warnThreshold)}
+          </span>
+          <span className="absolute -translate-x-1/2" style={{ left: `${position(critThreshold)}%` }}>
+            {num(critThreshold)}
+          </span>
         </div>
       </div>
     );

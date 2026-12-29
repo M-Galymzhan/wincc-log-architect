@@ -14,6 +14,14 @@ import {
 } from 'lucide-react';
 import { Modal } from './ui/Modal';
 
+/** Toast text after an import: how many tags came in and which logs were added for them. */
+export function importToast(count: number, createdLogs: string[], lang: Language): string {
+  const text = lang === 'ru' ? `Импортировано тегов: ${count}` : `Imported ${count} tags`;
+  if (createdLogs.length === 0) return text;
+  const names = createdLogs.slice(0, 3).join(', ') + (createdLogs.length > 3 ? '…' : '');
+  return `${text}. ${lang === 'ru' ? 'Добавлены журналы' : 'Logs added'}: ${names}`;
+}
+
 interface ImportTagsModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -182,18 +190,31 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
             </div>
           ) : parseResult ? (
             <div className="flex items-center justify-center gap-3 py-1">
-              <CheckCircle2
-                className="w-6 h-6 text-emerald-700 dark:text-emerald-400 shrink-0"
-                aria-hidden="true"
-              />
+              {parseResult.success ? (
+                <CheckCircle2
+                  className="w-6 h-6 text-emerald-700 dark:text-emerald-400 shrink-0"
+                  aria-hidden="true"
+                />
+              ) : (
+                <AlertTriangle
+                  className="w-6 h-6 text-red-700 dark:text-red-400 shrink-0"
+                  aria-hidden="true"
+                />
+              )}
               <div className="text-left">
                 <div className="text-xs font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
                   <span>{parseResult.filename}</span>
-                  <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
+                  <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                     {parseResult.format}
                   </span>
                 </div>
-                <div className="text-xs text-emerald-800 dark:text-emerald-300 font-medium mt-0.5">
+                <div
+                  className={`text-xs font-medium mt-0.5 ${
+                    parseResult.success
+                      ? 'text-emerald-800 dark:text-emerald-300'
+                      : 'text-red-800 dark:text-red-300'
+                  }`}
+                >
                   {t.importDetectedTags}{' '}
                   <strong className="font-mono num-tabular">
                     {formatPlural(parseResult.totalDetected, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}
@@ -253,6 +274,17 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
           </div>
         )}
 
+        {parseResult?.notices?.map((notice) => (
+          <div
+            key={notice}
+            role="status"
+            className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800/70 text-amber-950 dark:text-amber-200 text-xs flex items-start gap-2.5"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{notice}</span>
+          </div>
+        ))}
+
         {parseResult && parseResult.success && parseResult.tags.length > 0 && (
           <>
             <fieldset className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800 space-y-2">
@@ -306,7 +338,7 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
                 {remainingCount > 0 && (
                   <span className="text-xs text-slate-600 dark:text-slate-400">
                     {lang === 'ru'
-                      ? `+ еще ${remainingCount}`
+                      ? `+ ещё ${remainingCount}`
                       : `+ ${remainingCount} more`}
                   </span>
                 )}
@@ -329,7 +361,7 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
                           {tag.name}
                         </td>
                         <td className="p-2.5 font-mono text-slate-700 dark:text-slate-300">
-                          {tag.dataType}
+                          {String(tag.tia?.DataType ?? tag.dataType)}
                         </td>
                         <td className="p-2.5">
                           <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">

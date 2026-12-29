@@ -1,6 +1,7 @@
 import { ImageResponse } from 'next/og';
+import { APP_VERSION } from '../lib/version';
 
-export const alt = 'Siemens WinCC Log & Storage Architect v3.1.0';
+export const alt = `Siemens WinCC Log & Storage Architect v${APP_VERSION}`;
 export const size = {
   width: 1200,
   height: 630,
@@ -82,7 +83,7 @@ export default async function Image() {
               fontFamily: 'monospace',
             }}
           >
-            v3.1.0
+            v{APP_VERSION}
           </div>
         </div>
 
@@ -117,7 +118,7 @@ export default async function Image() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           {[
             'WinCC Unified (SQLite / MS SQL)',
-            'Comfort 10k / 50k / 500k Limits',
+            'Comfort 10k / 20k / 50k Limits',
             'WinCC Pro (Fast <=60s / Slow)',
             '30-Col TIA Portal XLSX',
           ].map((label) => (

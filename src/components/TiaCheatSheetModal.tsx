@@ -13,6 +13,13 @@ import {
   ToastMessage,
 } from '../lib/types';
 import { translations } from '../lib/i18n';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import {
+  formatSegmentHuman,
+  formatTiaDaysSpan,
+  formatTiaTimeSpan,
+  getStorageMountPath,
+} from '../lib/calculator/sizingHelpers';
 import { normalizeStorageMedium } from '../lib/calculator/mlfbCatalog';
 import { Copy, Check, RotateCcw, ShieldCheck, Sliders, ClipboardList } from 'lucide-react';
 import { Modal } from './ui/Modal';
@@ -39,7 +46,7 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
   onShowToast,
 }) => {
   const t = translations[lang];
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { copiedId: copiedKey, copyText } = useCopyFeedback();
   const [modalView, setModalView] = useState<'properties' | 'checklist'>('properties');
   const [targetPlatform, setTargetPlatform] = useState<'unified' | 'comfort' | 'professional'>('unified');
   const [checkedRules, setCheckedRules] = useState<Record<number, boolean>>(() => {
@@ -90,15 +97,14 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
     onShowToast?.(lang === 'ru' ? 'Отметки чек-листа сброшены' : 'Checklist reset', 'info');
   };
 
-  const copyToClipboard = (key: string, value: string) => {
-    navigator.clipboard.writeText(value);
-    setCopiedKey(key);
-    onShowToast?.(t.toastCopied, 'success');
-    window.setTimeout(() => setCopiedKey(null), 2000);
+  const copyToClipboard = async (key: string, value: string) => {
+    if (await copyText(value, key)) onShowToast?.(t.toastCopied, 'success');
+    else onShowToast?.(lang === 'ru' ? 'Браузер запретил копирование' : 'The browser blocked copying', 'error');
   };
 
   let subtitle = '';
-  const items: { label: string; value: string; tip: string }[] = [];
+  /** `copy` is the bare number TIA Portal accepts, without units and digit grouping. */
+  const items: { label: string; value: string; tip: string; copy?: string }[] = [];
 
   if (effectiveTab === 'unified') {
     subtitle =
@@ -108,35 +114,34 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
 
     const normMedium = normalizeStorageMedium(unifiedData.config.storageMedium);
     const isUsb = normMedium === 'usb_16g' || normMedium === 'usb_custom';
-    const isPcRt = unifiedData.config.deviceType === 'pc_rt' || unifiedData.config.deviceModel === 'pc_rt';
-    const path = isPcRt
-      ? unifiedData.result.storageBackend === 'mssql'
-        ? 'Microsoft SQL Server (WinCC Unified RT)'
-        : 'C:\\ProgramData\\Siemens\\Automation\\LogData'
-      : isUsb
-        ? '/media/simatic/X61'
-        : '/media/simatic/X51';
+    const isPcRt = unifiedData.result.deviceModel === 'pc_rt';
+    const isMssql = unifiedData.result.storageBackend === 'mssql';
+    const path = getStorageMountPath('unified', normMedium, isPcRt, isMssql);
 
-    unifiedData.result.logItems.forEach((log) => {
-      const segTimeStr = `${Math.floor(log.segmentHours / 24)}.${String(log.segmentHours % 24).padStart(2, '0')}:00:00`;
+    unifiedData.result.logItems.filter((log) => log.enabled).forEach((log) => {
+      const segTimeStr = formatTiaTimeSpan(log.segmentHours);
       items.push({
         label: `[${log.name}] Maximum segment size (MB)`,
-        value: `${log.sqliteSegmentMb} MB`,
-        tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipMultiple4Mb}`,
+        value: `${Math.ceil(log.sqliteSegmentMb)} MB`,
+        copy: String(Math.ceil(log.sqliteSegmentMb)),
+        tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn}${isMssql ? '' : ` / ${t.cheatTipMultiple4Mb}`}`,
       });
       items.push({
         label: `[${log.name}] Maximum log size (MB)`,
-        value: `${log.totalLogMb} MB`,
+        value: `${Math.ceil(log.totalLogMb)} MB`,
+        copy: String(Math.ceil(log.totalLogMb)),
         tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipTotalLog}`,
       });
       items.push({
         label: `[${log.name}] Segment time period`,
-        value: `${segTimeStr} (${log.segmentHours} h)`,
+        value: `${segTimeStr} (${formatSegmentHuman(log.segmentHours, lang)})`,
+        copy: segTimeStr,
         tip: t.cheatTipSegmentPeriod,
       });
       items.push({
         label: `[${log.name}] Log time period`,
-        value: `${log.retentionDays}.00:00:00 (${log.retentionDays} d)`,
+        value: `${formatTiaDaysSpan(log.retentionDays)} (${log.retentionDays} ${lang === 'ru' ? 'дн' : 'd'})`,
+        copy: formatTiaDaysSpan(log.retentionDays),
         tip: t.cheatTipRetention,
       });
     });
@@ -160,14 +165,15 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
         ? 'WinCC Comfort / Advanced: свойства Historical Data в TIA Portal'
         : 'WinCC Comfort / Advanced: Historical Data Properties in TIA Portal';
 
-    comfortData.result.logItems.forEach((log) => {
+    comfortData.result.logItems.filter((log) => log.enabled).forEach((log) => {
       items.push({
         label: `[${log.name}] Data records per log`,
         value: log.recordsPerLog.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US'),
+        copy: String(log.recordsPerLog),
         tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipRecordsPerLog}`,
       });
       items.push({
-        label: `[${log.name}] Sequence of log files`,
+        label: `[${log.name}] Number of log segments`,
         value: String(log.recommendedLogFiles),
         tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipSequenceFiles}`,
       });
@@ -198,11 +204,11 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
     });
     items.push({
       label: 'Attached SQL Segments',
-      value: `${proData.result.totalAttachedSegments} / 200`,
+      value: `${proData.result.totalAttachedSegments} / ${proData.result.maxAttachedSegments}`,
       tip:
         lang === 'ru'
-          ? 'Рекомендация Siemens: не более 200 одновременно подключенных сегментов.'
-          : 'Siemens guideline: keep total attached segments <= 200.',
+          ? 'Рекомендация Siemens (SIOS 34473263): не больше 200 одновременно подключённых сегментов.'
+          : 'Siemens recommendation (SIOS 34473263): at most 200 attached segments.',
     });
 
     proData.result.archiveItems.forEach((arch) => {
@@ -355,7 +361,7 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => copyToClipboard(`item-${idx}`, item.value)}
+                  onClick={() => copyToClipboard(`item-${idx}`, item.copy ?? item.value)}
                   aria-label={lang === 'ru' ? `Копировать ${item.label}` : `Copy ${item.label}`}
                   className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0 cursor-pointer"
                 >

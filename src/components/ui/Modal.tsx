@@ -14,6 +14,8 @@ interface ModalProps {
   maxWidthClass?: string;
   headerActions?: React.ReactNode;
   footer?: React.ReactNode;
+  /** For content that prints its own title. */
+  hideHeaderInPrint?: boolean;
   children: React.ReactNode;
 }
 
@@ -31,6 +33,7 @@ export const Modal: React.FC<ModalProps> = ({
   maxWidthClass = 'max-w-2xl',
   headerActions,
   footer,
+  hideHeaderInPrint = false,
   children,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -107,7 +110,11 @@ export const Modal: React.FC<ModalProps> = ({
         tabIndex={-1}
         className={`relative w-full ${maxWidthClass} max-h-[92vh] flex flex-col surface-card rounded-xl shadow-2xl overflow-hidden animate-ui-dialog`}
       >
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1524] shrink-0">
+        <div
+          className={`flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1524] shrink-0 ${
+            hideHeaderInPrint ? 'no-print' : ''
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0">
             {icon && <div className="shrink-0">{icon}</div>}
             <div className="min-w-0">
@@ -135,7 +142,7 @@ export const Modal: React.FC<ModalProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="flex-1 overflow-y-auto px-5 py-4 print:p-0">{children}</div>
 
         {footer && (
           <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1524] shrink-0">

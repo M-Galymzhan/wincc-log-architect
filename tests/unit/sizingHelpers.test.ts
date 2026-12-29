@@ -11,13 +11,18 @@ import {
   estimateUnifiedTagRowMetrics,
   estimateComfortTagRowMetrics,
   estimateProTagRowMetrics,
+  formatRate,
 } from '../../src/lib/calculator/sizingHelpers';
 import {
   createDefaultUnifiedConfig,
   createDefaultUnifiedTags,
   createDefaultComfortConfig,
   createDefaultComfortTags,
+  createDefaultProConfig,
+  createDefaultProjectState,
 } from '../../src/lib/projectDefaults';
+import { calculateProfessional } from '../../src/lib/calculator/professionalEngine';
+import type { ComfortTag, ProfessionalTag, UnifiedTag } from '../../src/lib/types';
 import { calculateUnified } from '../../src/lib/calculator/unifiedEngine';
 import { calculateComfort } from '../../src/lib/calculator/comfortEngine';
 
@@ -70,6 +75,9 @@ describe('reverse retention, segment auto-tune, and row impact', () => {
     expect(estimateMaxRetentionDays(32, 3.2, 30, 0.85)).toBe(255);
     expect(estimateMaxRetentionDays(0, 3.2, 30)).toBeNull();
     expect(estimateMaxRetentionDays(32, 0, 30)).toBeNull();
+    // 7.2 GB belong to logs with their own retention and do not scale
+    expect(estimateMaxRetentionDays(32, 2, 30, 0.85, 7.2)).toBe(300);
+    expect(estimateMaxRetentionDays(32, 2, 30, 0.85, 30)).toBeNull();
   });
 
   it('recommends a safe segment duration keeping 3 <= segments <= 400 and SQL Express < 10 GB', () => {
@@ -124,7 +132,62 @@ describe('reverse retention, segment auto-tune, and row impact', () => {
   });
 });
 
-describe('global to per-log inheritance defaults (v3.1.0 regression fix)', () => {
+describe('table column "Impact" agrees with the engines', () => {
+  it('for Unified tags of every mode, type and smoothing', () => {
+    const tags: UnifiedTag[] = [
+      { id: '1', description: '', mode: 'cyclic', cycleSec: 2, cycleFactor: 3, entriesPerSec: 0.5, count: 7, dataType: 'String' },
+      { id: '2', description: '', mode: 'onchange', cycleSec: 60, entriesPerSec: 0.05, count: 3, dataType: 'Bool', maxTimeSec: 10 },
+      { id: '3', description: '', mode: 'ondemand', cycleSec: 1, entriesPerSec: 0.02, count: 2, dataType: 'Real' },
+      { id: '4', description: '', mode: 'cyclic', cycleSec: 1, entriesPerSec: 1, count: 5, dataType: 'Real', smoothingMode: 'swinging_door', smoothingDelta: 2, minTimeSec: 20 },
+    ];
+    const cfg = { ...createDefaultUnifiedConfig(), alarmLogs: [], alarmTags: [], includeAlarms: false };
+    tags.forEach((tag) => {
+      const row = estimateUnifiedTagRowMetrics(tag, cfg.perEntryBytes, cfg.retentionDays, cfg.headroomPct);
+      const res = calculateUnified([tag], cfg, 'en');
+      expect(row.ratePerSec).toBeCloseTo(res.totalEntriesPerSec, 6);
+      const engineMb = ((res.logItems[0].dailyRawBytes ?? 0) / 1024 ** 2) * cfg.retentionDays * 1.3;
+      expect(row.totalMb).toBeCloseTo(engineMb, 4);
+    });
+  });
+
+  it('for Comfort on-change tags and Professional text tags', () => {
+    const comfort: ComfortTag = { id: '1', description: '', mode: 'onchange', cycleSec: 5, entriesPerSec: 0.001, count: 4, dataType: 'Real' };
+    const cfg = { ...createDefaultComfortConfig(), alarmLogs: [], alarmTags: [], includeAlarms: false };
+    const res = calculateComfort([comfort], cfg, 'en');
+    const row = estimateComfortTagRowMetrics(comfort, 'rdb', cfg.retentionDays);
+    expect(row.ratePerSec).toBeCloseTo(res.entriesPerSec, 4);
+    expect(row.totalMb).toBeCloseTo(res.totalStorageUsedMb, 2);
+
+    const pro: ProfessionalTag = { id: '1', description: '', cycleSec: 1, count: 10, archiveType: 'slow', dataType: 'String' };
+    const proCfg = { ...createDefaultProConfig(), includeAlarmLogging: false };
+    const proRes = calculateProfessional([pro], proCfg, 'en');
+    const proRow = estimateProTagRowMetrics(pro, proCfg.retentionDays, proCfg.databaseHeadroomPct);
+    expect(proRow.ratePerSec).toBeCloseTo(proRes.totalRatePerSec, 6);
+    expect(proRow.totalMb / 1024 / proRes.slowDatabaseSizeGb).toBeGreaterThan(0.97);
+    expect(proRow.totalMb / 1024 / proRes.slowDatabaseSizeGb).toBeLessThanOrEqual(1);
+  });
+
+  it('shows slow rates with enough digits', () => {
+    expect(formatRate(0)).toBe('0');
+    expect(formatRate(0.0005)).toBe('0.0005');
+    expect(formatRate(0.0307)).toBe('0.03');
+    expect(formatRate(12.34)).toBe('12.3');
+  });
+});
+
+describe('starter project', () => {
+  it('opens without critical messages on every platform', () => {
+    const state = createDefaultProjectState('en');
+    const critical = [
+      ...calculateUnified(state.unifiedTags, state.unifiedConfig, 'en').issues,
+      ...calculateComfort(state.comfortTags, state.comfortConfig, 'en').issues,
+      ...calculateProfessional(state.proTags, state.proConfig, 'en').issues,
+    ].filter((issue) => issue.severity === 'critical');
+    expect(critical).toEqual([]);
+  });
+});
+
+describe('global to per-log inheritance defaults ', () => {
   it('propagates global Unified retentionDays and segmentHours immediately to default logs', () => {
     const baseCfg = createDefaultUnifiedConfig();
     const tags = createDefaultUnifiedTags('ru');
@@ -154,17 +217,9 @@ describe('global to per-log inheritance defaults (v3.1.0 regression fix)', () =>
     expect(baseCfg.dataLogs?.[0].retentionDays).toBeUndefined();
     expect(baseCfg.alarmLogs?.[0].retentionDays).toBeUndefined();
 
-    const res30d = calculateComfort(
-      tags,
-      { ...baseCfg, logMethod: 'segmented', retentionDays: 30 },
-      'ru'
-    );
-    const res90d = calculateComfort(
-      tags,
-      { ...baseCfg, logMethod: 'segmented', retentionDays: 90 },
-      'ru'
-    );
-
-    expect(res90d.totalArchiveSizeMb).toBeGreaterThan(res30d.totalArchiveSizeMb);
+    const at = (days: number) =>
+      calculateComfort(tags, { ...baseCfg, logMethod: 'segmented', retentionDays: days }, 'ru');
+    expect(at(6).totalArchiveSizeMb).toBeGreaterThan(at(3).totalArchiveSizeMb);
+    expect(at(6).logItems.every((item) => item.retentionDays === 6)).toBe(true);
   });
 });

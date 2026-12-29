@@ -45,6 +45,14 @@ export type CompressionMode =
 
 export type TagDataType = 'Real' | 'LReal' | 'DInt' | 'Int' | 'Bool' | 'String';
 
+/**
+ * Attributes of the original TIA Portal row that the calculator does not edit
+ * (PLC data type, connection, path, scaling and so on). Only cells that differ
+ * from the TIA defaults are kept, keyed by the TIA column name, so an imported
+ * tag can be exported again without losing its engineering data.
+ */
+export type TiaSourceAttributes = Record<string, string | number>;
+
 export interface MasterLoggingTag {
   id: string;
   name: string;
@@ -68,8 +76,11 @@ export interface MasterLoggingTag {
   compressionMode?: CompressionMode;
   compressionDelaySec?: number;
   sourceLog?: string;
+  /** Average number of changes or triggers per second (on change / on demand). */
+  changeRatePerSec?: number;
   count: number;
   targetLogName?: string;
+  tia?: TiaSourceAttributes;
 }
 
 // WINCC UNIFIED
@@ -88,6 +99,13 @@ export type UnifiedDeviceModel =
   | 'pc_rt';
 
 export type UnifiedStorageBackend = 'sqlite' | 'mssql';
+export type UnifiedTiaVersion = 'v17_or_older' | 'v18_or_newer';
+
+export type IssueSeverity = 'critical' | 'warning';
+export interface EngineIssue {
+  severity: IssueSeverity;
+  message: string;
+}
 
 export type StorageMediumKey =
   | 'sd_2g'
@@ -132,6 +150,7 @@ export interface UnifiedTag {
   compressionMode?: CompressionMode;
   compressionDelaySec?: number;
   sourceLog?: string;
+  tia?: TiaSourceAttributes;
 }
 
 export interface UnifiedDataLogConfig {
@@ -181,6 +200,8 @@ export interface CalculatedLogItem {
   dailyRawBytes?: number;
   segmentMdfGb?: number;
   expressSegmentExceeded?: boolean;
+  /** Log is larger than the device allows (Unified Basic) or holds too many entries (V17). */
+  logLimitExceeded?: boolean;
 }
 
 export type NandClass = 'slc' | 'pslc' | 'mlc' | 'tlc' | 'qlc';
@@ -190,6 +211,7 @@ export interface UnifiedConfig {
   deviceModel?: UnifiedDeviceModel;
   storageBackend?: UnifiedStorageBackend;
   sqlEdition?: SqlServerEdition;
+  tiaVersion?: UnifiedTiaVersion;
   retentionDays: number;
   segmentHours: number;
   perEntryBytes: number;
@@ -254,8 +276,13 @@ export interface UnifiedResult {
   maxAllowedLogs: number;
   sqlLdfGb: number;
   sqlExpressLimitExceeded: boolean;
+  /** Segments of all enabled logs together. */
+  totalSegmentsAllLogs: number;
+  maxRateWarn: number;
+  maxRateCrit: number;
   network: NetworkMetrics;
   warnings: string[];
+  issues: EngineIssue[];
   logItems: CalculatedLogItem[];
   totalStorageUsedMb: number;
   totalStorageUsedGb: number;
@@ -264,7 +291,12 @@ export interface UnifiedResult {
 
 // WINCC COMFORT / ADVANCED
 export type ComfortDeviceType = 'comfort_panel' | 'rt_advanced';
-export type ComfortDeviceModel = 'ktp400_comfort' | 'comfort_panel' | 'rt_advanced';
+/** `comfort_panel` is the 7-12" class (20,000 entries per log). */
+export type ComfortDeviceModel =
+  | 'ktp400_comfort'
+  | 'comfort_panel'
+  | 'comfort_panel_15_22'
+  | 'rt_advanced';
 export type ComfortLogFormat = 'rdb' | 'csv';
 
 export interface ComfortDataLogConfig {
@@ -309,10 +341,21 @@ export interface CalculatedComfortLogItem {
   entriesPerDay: number;
   retentionDays: number;
   actualRetentionDays: number;
+  tagCount?: number;
+  /** Data records per segment (TIA: "Data records per log"). */
   recordsPerLog: number;
   rawRecordsPerLog: number;
+  /** Entries allowed in the whole log, all segments included. */
   maxRecordsLimit: number;
   exceededRecordsLimit: boolean;
+  /** Records needed for the requested retention. */
+  requiredRecords: number;
+  /** Records the log can really keep with the current settings. */
+  capacityRecords: number;
+  /** Requested retention does not fit into one log of this device. */
+  retentionLimited: boolean;
+  /** Number of logs needed to keep the requested retention. */
+  logsNeeded: number;
   recommendedLogFiles: number;
   fileSizeMb: number;
   totalLogMb: number;
@@ -329,9 +372,12 @@ export interface ComfortTag {
   description: string;
   mode: 'cyclic' | 'onchange';
   cycleSec: number;
+  /** Average changes per second for on-change logging. */
+  entriesPerSec?: number;
   count: number;
   dataType?: TagDataType;
   dataLogId?: string;
+  tia?: TiaSourceAttributes;
 }
 
 export interface ComfortConfig {
@@ -367,6 +413,7 @@ export interface ComfortResult {
   trafficStatus: 'safe' | 'warning' | 'critical';
   network: NetworkMetrics;
   warnings: string[];
+  issues: EngineIssue[];
   logItems: CalculatedComfortLogItem[];
   totalStorageUsedMb: number;
   totalStorageUsedGb: number;
@@ -382,11 +429,17 @@ export interface ComfortResult {
   modelMaxRecordsPerLog: number;
   totalSegmentsAcrossAllLogs: number;
   maxAllowedTotalSegments: number;
+  maxAllowedLogs: number;
+  /** Shortest real retention among the enabled logs with data. */
+  minActualRetentionDays: number;
+  retentionLimited: boolean;
+  maxRateWarn: number;
+  maxRateCrit: number;
   isa18AlarmAssessment?: Isa18AlarmAssessment;
 }
 
 // WINCC PROFESSIONAL & WINCC V7/V8
-export type SqlServerEdition = 'express' | 'standard_enterprise';
+export type SqlServerEdition = 'express' | 'express_2025' | 'standard_enterprise';
 
 export interface ProfessionalTag {
   id: string;
@@ -397,6 +450,7 @@ export interface ProfessionalTag {
   count: number;
   archiveType: 'fast' | 'slow';
   dataType?: TagDataType;
+  tia?: TiaSourceAttributes;
 }
 
 export interface ProfessionalAlarmTag {
@@ -467,9 +521,12 @@ export interface ProfessionalResult {
   maxSegmentMdfGb: number;
   totalAttachedSegments: number;
   segmentLimitExceeded: boolean;
+  maxAttachedSegments: number;
+  sqlDatabaseLimitGb: number;
   archiveItems: CalculatedSqlArchiveItem[];
   network: NetworkMetrics;
   warnings: string[];
+  issues: EngineIssue[];
   isa18AlarmAssessment?: Isa18AlarmAssessment;
 }
 
@@ -488,5 +545,6 @@ export interface ToastMessage {
   id: string;
   type: 'success' | 'error' | 'info' | 'warning';
   message: string;
-  undoAction?: () => void;
+  /** History revision created by the change this toast reports. Set only when it can be undone. */
+  revision?: number;
 }

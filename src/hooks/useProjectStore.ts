@@ -8,7 +8,6 @@ import React, {
   useRef,
   useCallback,
   useMemo,
-  useState,
 } from 'react';
 import {
   Language,
@@ -28,123 +27,11 @@ import {
   createDefaultProjectState,
   migrateProjectState,
 } from '../lib/projectDefaults';
+import { createHistory, projectReducer } from '../lib/projectHistory';
+import { STORAGE_KEY } from '../lib/storageKeys';
+import { APP_VERSION } from '../lib/version';
 
-const STORAGE_KEY = 'wincc_project_data';
-const MAX_HISTORY = 50;
-
-interface HistoryEnvelope {
-  past: ProjectState[];
-  present: ProjectState;
-  future: ProjectState[];
-  hydrated: boolean;
-  dirty?: boolean;
-}
-
-type SetStateAction<T> = T | ((prev: T) => T);
-
-type ProjectAction =
-  | { type: 'HYDRATE'; state: ProjectState }
-  | { type: 'SET_UNIFIED_TAGS'; updater: SetStateAction<UnifiedTag[]> }
-  | { type: 'SET_UNIFIED_CONFIG'; updater: SetStateAction<UnifiedConfig> }
-  | { type: 'SET_COMFORT_TAGS'; updater: SetStateAction<ComfortTag[]> }
-  | { type: 'SET_COMFORT_CONFIG'; updater: SetStateAction<ComfortConfig> }
-  | { type: 'SET_PRO_TAGS'; updater: SetStateAction<ProfessionalTag[]> }
-  | { type: 'SET_PRO_CONFIG'; updater: SetStateAction<ProfessionalConfig> }
-  | { type: 'SET_MASTER_TAGS'; updater: SetStateAction<MasterLoggingTag[]> }
-  | { type: 'REPLACE_PROJECT'; state: ProjectState }
-  | { type: 'UNDO' }
-  | { type: 'REDO' };
-
-function applyUpdater<T>(current: T, updater: SetStateAction<T>): T {
-  return typeof updater === 'function' ? (updater as (prev: T) => T)(current) : updater;
-}
-
-function pushHistory(env: HistoryEnvelope, nextPresent: ProjectState): HistoryEnvelope {
-  if (Object.is(env.present, nextPresent)) return env;
-  const nextPast = [...env.past, env.present];
-  if (nextPast.length > MAX_HISTORY) {
-    nextPast.shift();
-  }
-  return {
-    past: nextPast,
-    present: nextPresent,
-    future: [],
-    hydrated: env.hydrated,
-    dirty: true,
-  };
-}
-
-export function projectReducer(env: HistoryEnvelope, action: ProjectAction): HistoryEnvelope {
-  switch (action.type) {
-    case 'HYDRATE':
-      return {
-        past: [],
-        present: action.state,
-        future: [],
-        hydrated: true,
-        dirty: false,
-      };
-    case 'SET_UNIFIED_TAGS':
-      return pushHistory(env, {
-        ...env.present,
-        unifiedTags: applyUpdater(env.present.unifiedTags, action.updater),
-      });
-    case 'SET_UNIFIED_CONFIG':
-      return pushHistory(env, {
-        ...env.present,
-        unifiedConfig: applyUpdater(env.present.unifiedConfig, action.updater),
-      });
-    case 'SET_COMFORT_TAGS':
-      return pushHistory(env, {
-        ...env.present,
-        comfortTags: applyUpdater(env.present.comfortTags, action.updater),
-      });
-    case 'SET_COMFORT_CONFIG':
-      return pushHistory(env, {
-        ...env.present,
-        comfortConfig: applyUpdater(env.present.comfortConfig, action.updater),
-      });
-    case 'SET_PRO_TAGS':
-      return pushHistory(env, {
-        ...env.present,
-        proTags: applyUpdater(env.present.proTags, action.updater),
-      });
-    case 'SET_PRO_CONFIG':
-      return pushHistory(env, {
-        ...env.present,
-        proConfig: applyUpdater(env.present.proConfig, action.updater),
-      });
-    case 'SET_MASTER_TAGS':
-      return pushHistory(env, {
-        ...env.present,
-        masterTags: applyUpdater(env.present.masterTags, action.updater),
-      });
-    case 'REPLACE_PROJECT':
-      return pushHistory(env, action.state);
-    case 'UNDO': {
-      if (env.past.length === 0) return env;
-      const previous = env.past[env.past.length - 1];
-      return {
-        past: env.past.slice(0, -1),
-        present: previous,
-        future: [env.present, ...env.future].slice(0, MAX_HISTORY),
-        hydrated: env.hydrated,
-      };
-    }
-    case 'REDO': {
-      if (env.future.length === 0) return env;
-      const next = env.future[0];
-      return {
-        past: [...env.past, env.present].slice(-MAX_HISTORY),
-        present: next,
-        future: env.future.slice(1),
-        hydrated: env.hydrated,
-      };
-    }
-    default:
-      return env;
-  }
-}
+const SAVE_DELAY_MS = 350;
 
 export interface ProjectContextValue {
   state: ProjectState;
@@ -159,15 +46,48 @@ export interface ProjectContextValue {
   setProTags: React.Dispatch<React.SetStateAction<ProfessionalTag[]>>;
   setProConfig: React.Dispatch<React.SetStateAction<ProfessionalConfig>>;
   setMasterTags: React.Dispatch<React.SetStateAction<MasterLoggingTag[]>>;
-  replaceProject: (next: ProjectState) => void;
+  /**
+   * Changes the project in one undo step. With `message` it also shows a toast whose Undo button
+   * reverts exactly this change and disappears once something else has been edited.
+   */
+  updateProject: (
+    updater: (prev: ProjectState) => ProjectState,
+    message?: string,
+    type?: ToastMessage['type']
+  ) => void;
   exportProjectJson: (lang: Language) => void;
-  importProjectJson: (lang: Language, onToast: (msg: string, type: ToastMessage['type']) => void) => void;
+  importProjectJson: (lang: Language) => void;
   toasts: ToastMessage[];
-  addToast: (message: string, type?: ToastMessage['type'], undoAction?: () => void) => void;
+  /** Revision of the present state; a toast can be undone while its revision equals this one. */
+  revision: number;
+  undoRevision: (revision: number) => void;
+  addToast: (message: string, type?: ToastMessage['type']) => void;
   removeToast: (id: string) => void;
 }
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);
+
+function loadStoredProject(lang: Language): ProjectState | null {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (!saved) return null;
+    const { state, loaded } = migrateProjectState(JSON.parse(saved), lang);
+    return loaded ? state : null;
+  } catch (err) {
+    console.error('LocalStorage load error:', err);
+    return null;
+  }
+}
+
+function saveProject(state: ProjectState): boolean {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch (err) {
+    console.error('LocalStorage save error:', err);
+    return false;
+  }
+}
 
 export function ProjectProvider({
   initialLang,
@@ -176,73 +96,82 @@ export function ProjectProvider({
   initialLang: Language;
   children: React.ReactNode;
 }) {
-  const [envelope, dispatch] = useReducer(
-    projectReducer,
-    initialLang,
-    (lang): HistoryEnvelope => ({
-      past: [],
-      present: createDefaultProjectState(lang),
-      future: [],
-      hydrated: false,
-    })
+  const [envelope, dispatch] = useReducer(projectReducer, initialLang, (lang) =>
+    createHistory(createDefaultProjectState(lang))
   );
 
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const latestPresentRef = useRef<ProjectState>(envelope.present);
-  const canPersistRef = useRef<boolean>(false);
+  const presentRef = useRef<ProjectState>(envelope.present);
+  /** Changes that have not reached localStorage yet. */
+  const pendingRef = useRef<boolean>(false);
+  const saveFailedRef = useRef<boolean>(false);
 
+  const addToast = useCallback((message: string, type: ToastMessage['type'] = 'info') => {
+    dispatch({ type: 'ADD_TOAST', toast: { id: createId('toast'), type, message } });
+  }, []);
+
+  const flush = useCallback((): boolean => {
+    if (!pendingRef.current) return true;
+    const saved = saveProject(presentRef.current);
+    if (saved) pendingRef.current = false;
+    return saved;
+  }, []);
+
+  // Runs before the persistence effects below, so they always see the latest state
   useEffect(() => {
-    latestPresentRef.current = envelope.present;
-    canPersistRef.current = Boolean(envelope.hydrated && envelope.dirty);
+    presentRef.current = envelope.present;
+    if (envelope.hydrated && envelope.dirty) pendingRef.current = true;
   }, [envelope.present, envelope.hydrated, envelope.dirty]);
 
-  // Single-pass hydration from localStorage (never overwrites stored data on mount!)
+  // Single-pass hydration from localStorage (never overwrites stored data on mount)
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const { state, loaded } = migrateProjectState(parsed, initialLang);
-        dispatch({ type: 'HYDRATE', state: loaded ? state : createDefaultProjectState(initialLang) });
-        return;
-      }
-    } catch (err) {
-      console.error('LocalStorage load error:', err);
-    }
-    dispatch({ type: 'HYDRATE', state: createDefaultProjectState(initialLang) });
+    dispatch({
+      type: 'HYDRATE',
+      state: loadStoredProject(initialLang) ?? createDefaultProjectState(initialLang),
+    });
   }, [initialLang]);
 
-  // Debounced persistence (350ms) + synchronous flush on page hide/unload (only after user edits)
+  // Debounced persistence, only after user edits
   useEffect(() => {
     if (!envelope.hydrated || !envelope.dirty) return;
-
     const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(envelope.present));
-      } catch (err) {
-        console.error('LocalStorage save error:', err);
+      const saved = flush();
+      if (!saved && !saveFailedRef.current) {
+        addToast(
+          initialLang === 'ru'
+            ? 'Браузер не сохранил проект: нет места или запрещено хранилище. Выгрузите проект в JSON.'
+            : 'The browser could not save the project: storage is full or blocked. Export the project to JSON.',
+          'error'
+        );
       }
-    }, 350);
-
+      saveFailedRef.current = !saved;
+    }, SAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [envelope.present, envelope.hydrated, envelope.dirty]);
+  }, [envelope.present, envelope.hydrated, envelope.dirty, flush, addToast, initialLang]);
 
+  // Synchronous flush when the page is hidden, closed or the language layout is replaced
   useEffect(() => {
-    const flush = () => {
-      if (!canPersistRef.current) return;
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(latestPresentRef.current));
-      } catch {
-        // Ignore quota errors on unload
-      }
+    const onHide = () => {
+      flush();
     };
-    window.addEventListener('beforeunload', flush);
-    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', onHide);
+    window.addEventListener('pagehide', onHide);
     return () => {
-      window.removeEventListener('beforeunload', flush);
-      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', onHide);
+      window.removeEventListener('pagehide', onHide);
+      flush();
     };
-  }, []);
+  }, [flush]);
+
+  // Another browser tab saved the project: follow it unless this tab has edits of its own
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY || !e.newValue || envelope.dirty) return;
+      const stored = loadStoredProject(initialLang);
+      if (stored) dispatch({ type: 'HYDRATE', state: stored });
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [envelope.dirty, initialLang]);
 
   // Global Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo/redo shortcuts (skipped while typing in text inputs)
   useEffect(() => {
@@ -268,58 +197,61 @@ export function ProjectProvider({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const addToast = useCallback(
-    (message: string, type: ToastMessage['type'] = 'info', undoAction?: () => void) => {
-      const id = createId('toast');
-      setToasts((prev) => [...prev.slice(-3), { id, type, message, undoAction }]);
-    },
-    []
-  );
-
-  const removeToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+  const removeToast = useCallback((id: string) => dispatch({ type: 'REMOVE_TOAST', id }), []);
 
   const setUnifiedTags = useCallback(
-    (updater: React.SetStateAction<UnifiedTag[]>) => dispatch({ type: 'SET_UNIFIED_TAGS', updater }),
+    (updater: React.SetStateAction<UnifiedTag[]>) =>
+      dispatch({ type: 'SET_SLICE', slice: 'unifiedTags', updater, at: Date.now() }),
     []
   );
   const setUnifiedConfig = useCallback(
-    (updater: React.SetStateAction<UnifiedConfig>) => dispatch({ type: 'SET_UNIFIED_CONFIG', updater }),
+    (updater: React.SetStateAction<UnifiedConfig>) =>
+      dispatch({ type: 'SET_SLICE', slice: 'unifiedConfig', updater, at: Date.now() }),
     []
   );
   const setComfortTags = useCallback(
-    (updater: React.SetStateAction<ComfortTag[]>) => dispatch({ type: 'SET_COMFORT_TAGS', updater }),
+    (updater: React.SetStateAction<ComfortTag[]>) =>
+      dispatch({ type: 'SET_SLICE', slice: 'comfortTags', updater, at: Date.now() }),
     []
   );
   const setComfortConfig = useCallback(
-    (updater: React.SetStateAction<ComfortConfig>) => dispatch({ type: 'SET_COMFORT_CONFIG', updater }),
+    (updater: React.SetStateAction<ComfortConfig>) =>
+      dispatch({ type: 'SET_SLICE', slice: 'comfortConfig', updater, at: Date.now() }),
     []
   );
   const setProTags = useCallback(
-    (updater: React.SetStateAction<ProfessionalTag[]>) => dispatch({ type: 'SET_PRO_TAGS', updater }),
+    (updater: React.SetStateAction<ProfessionalTag[]>) =>
+      dispatch({ type: 'SET_SLICE', slice: 'proTags', updater, at: Date.now() }),
     []
   );
   const setProConfig = useCallback(
-    (updater: React.SetStateAction<ProfessionalConfig>) => dispatch({ type: 'SET_PRO_CONFIG', updater }),
+    (updater: React.SetStateAction<ProfessionalConfig>) =>
+      dispatch({ type: 'SET_SLICE', slice: 'proConfig', updater, at: Date.now() }),
     []
   );
   const setMasterTags = useCallback(
-    (updater: React.SetStateAction<MasterLoggingTag[]>) => dispatch({ type: 'SET_MASTER_TAGS', updater }),
+    (updater: React.SetStateAction<MasterLoggingTag[]>) =>
+      dispatch({ type: 'SET_SLICE', slice: 'masterTags', updater, at: Date.now() }),
     []
   );
-  const replaceProject = useCallback(
-    (state: ProjectState) => dispatch({ type: 'REPLACE_PROJECT', state }),
+  const updateProject = useCallback<ProjectContextValue['updateProject']>(
+    (updater, message, type = 'success') =>
+      dispatch({
+        type: 'UPDATE_PROJECT',
+        updater,
+        toast: message ? { id: createId('toast'), type, message } : undefined,
+      }),
     []
   );
   const undo = useCallback(() => dispatch({ type: 'UNDO' }), []);
   const redo = useCallback(() => dispatch({ type: 'REDO' }), []);
+  const undoRevision = useCallback((revision: number) => dispatch({ type: 'UNDO', revision }), []);
 
   const exportProjectJson = useCallback(
     (lang: Language) => {
-      const current = latestPresentRef.current;
+      const current = presentRef.current;
       const payload = {
-        version: '3.0.0',
+        version: APP_VERSION,
         schemaVersion: CURRENT_SCHEMA_VERSION,
         timestamp: new Date().toISOString(),
         unified: { tags: current.unifiedTags, config: current.unifiedConfig },
@@ -335,52 +267,41 @@ export function ProjectProvider({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      addToast(
-        lang === 'ru' ? 'Проект сохранен в JSON' : 'Project exported to JSON',
-        'success'
-      );
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      addToast(lang === 'ru' ? 'Проект сохранён в JSON' : 'Project exported to JSON', 'success');
     },
     [addToast]
   );
 
   const importProjectJson = useCallback(
-    (lang: Language, onToast: (msg: string, type: ToastMessage['type']) => void) => {
+    (lang: Language) => {
+      const isRu = lang === 'ru';
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = '.json';
-      input.onchange = (e) => {
-        const file = (e.target as HTMLInputElement).files?.[0];
+      input.accept = '.json,application/json';
+      input.onchange = async () => {
+        const file = input.files?.[0];
         if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          try {
-            const parsed = JSON.parse(String(ev.target?.result || ''));
-            const { state, loaded } = migrateProjectState(parsed, lang);
-            if (loaded) {
-              dispatch({ type: 'REPLACE_PROJECT', state });
-              onToast(
-                lang === 'ru' ? 'Проект успешно загружен из JSON' : 'Project imported from JSON',
-                'success'
-              );
-            } else {
-              onToast(
-                lang === 'ru' ? 'Файл не содержит данных проекта' : 'JSON file contains no valid project data',
-                'error'
-              );
-            }
-          } catch {
-            onToast(
-              lang === 'ru' ? 'Неверный формат JSON-файла' : 'Invalid JSON file format',
+        try {
+          const { state, loaded } = migrateProjectState(JSON.parse(await file.text()), lang);
+          if (loaded) {
+            updateProject(
+              () => state,
+              isRu ? 'Проект загружен из JSON' : 'Project imported from JSON'
+            );
+          } else {
+            addToast(
+              isRu ? 'В файле нет данных проекта' : 'The JSON file contains no project data',
               'error'
             );
           }
-        };
-        reader.readAsText(file);
+        } catch {
+          addToast(isRu ? 'Файл не читается как JSON' : 'Invalid JSON file format', 'error');
+        }
       };
       input.click();
     },
-    []
+    [addToast, updateProject]
   );
 
   const value = useMemo<ProjectContextValue>(
@@ -397,10 +318,12 @@ export function ProjectProvider({
       setProTags,
       setProConfig,
       setMasterTags,
-      replaceProject,
+      updateProject,
       exportProjectJson,
       importProjectJson,
-      toasts,
+      toasts: envelope.toasts,
+      revision: envelope.revision,
+      undoRevision,
       addToast,
       removeToast,
     }),
@@ -417,10 +340,12 @@ export function ProjectProvider({
       setProTags,
       setProConfig,
       setMasterTags,
-      replaceProject,
+      updateProject,
       exportProjectJson,
       importProjectJson,
-      toasts,
+      envelope.toasts,
+      envelope.revision,
+      undoRevision,
       addToast,
       removeToast,
     ]

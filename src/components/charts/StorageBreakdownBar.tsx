@@ -73,6 +73,7 @@ export const StorageBreakdownBar: React.FC<StorageBreakdownBarProps> = React.mem
 
         <svg
           viewBox="0 0 360 16"
+          preserveAspectRatio="none"
           className="w-full h-4 rounded-md overflow-hidden bg-slate-200 dark:bg-slate-800"
           role="img"
           aria-label={summaryAria}

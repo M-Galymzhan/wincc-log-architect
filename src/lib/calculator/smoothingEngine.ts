@@ -6,6 +6,21 @@ import {
   Language,
   createId,
 } from '../types';
+import { safeFinite } from './common';
+import {
+  PRO_FAST_MAX_CYCLE_SEC,
+  SmoothingParams,
+  applySmoothing,
+  comfortLoggingRate,
+  effectiveCycleSec,
+  isProFastTag,
+  masterBaseRate,
+  masterLoggingRate,
+  unifiedBaseRate,
+} from './loggingRates';
+import { UNIFIED_MIN_LOGGING_CYCLE_SEC } from './siemensLimits';
+
+const COMFORT_MIN_CYCLE_SEC = 1;
 
 export interface PlatformCompatibility {
   supported: boolean;
@@ -16,141 +31,33 @@ export interface PlatformCompatibility {
   effectiveModeEn: string;
 }
 
-function safeFinite(val: number | undefined, fallback: number): number {
-  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+/**
+ * Share of records left after smoothing, limits and minimum / maximum time,
+ * relative to a tag that is evaluated once per cycle.
+ */
+export function calculateSmoothingAndLimitsFactor(
+  tag: SmoothingParams & {
+    loggingMode: MasterLoggingTag['loggingMode'];
+    cycleSec: number;
+    cycleFactor?: number;
+  }
+): number {
+  const base = 1 / effectiveCycleSec(tag.cycleSec, tag.cycleFactor);
+  return Math.min(1, applySmoothing(base, tag) / base);
 }
 
-/**
- * Calculates ONLY the secondary reduction from smoothing mode, limit scope,
- * heartbeat (maxTimeSec), and anti-chatter (minTimeSec), WITHOUT applying
- * the loggingMode baseline (cyclic/onchange/ondemand).
- * Used by unifiedEngine so onchange/ondemand tags are never double-reduced.
- */
-export function calculateSmoothingAndLimitsFactor(tag: {
-  loggingMode: MasterLoggingTag['loggingMode'];
-  cycleSec: number;
-  cycleFactor?: number;
-  smoothingMode?: MasterLoggingTag['smoothingMode'];
-  smoothingDelta?: number;
-  limitScope?: MasterLoggingTag['limitScope'];
-  maxTimeSec?: number;
-  minTimeSec?: number;
-}): number {
-  const effectiveCycleSec = Math.max(
-    0.01,
-    safeFinite(tag.cycleSec, 1) * Math.max(1, safeFinite(tag.cycleFactor, 1))
-  );
-  let factor = 1.0;
-
-  // 1. Smoothing Mode reduction
-  switch (tag.smoothingMode) {
-    case 'swinging_door': {
-      // Swinging door removes collinear trend points within tolerance corridor.
-      // At default delta = 2.0, factor = 0.12 (88% reduction); larger delta compresses further.
-      const delta = Math.max(0.05, safeFinite(tag.smoothingDelta, 2.0));
-      const corridorFactor = 0.12 * Math.pow(2.0 / delta, 0.35);
-      factor *= Math.min(0.28, Math.max(0.05, corridorFactor));
-      break;
-    }
-    case 'relative_value': {
-      const relDelta = Math.max(0.1, safeFinite(tag.smoothingDelta, 1));
-      const reduction = Math.min(0.85, 0.30 + relDelta * 0.08);
-      factor *= 1.0 - reduction;
-      break;
-    }
-    case 'value': {
-      const delta = Math.max(0.01, safeFinite(tag.smoothingDelta, 0.5));
-      const reduction = Math.min(0.80, 0.40 + Math.min(delta, 5) * 0.08);
-      factor *= 1.0 - reduction;
-      break;
-    }
-    case 'compare_values':
-      if (tag.loggingMode === 'cyclic') {
-        factor *= 0.65;
-      }
-      break;
-    case 'no_smoothing':
-    default:
-      break;
-  }
-
-  // 2. Limits Scope filter adjustment
-  if (tag.limitScope && tag.limitScope !== 'no_limits') {
-    switch (tag.limitScope) {
-      case 'outside_limits':
-      case 'outside_or_equal':
-      case 'greater':
-      case 'greater_or_equal':
-      case 'less':
-      case 'less_or_equal':
-        factor *= 0.08;
-        break;
-      case 'within_limits':
-      case 'within_or_equal':
-        factor *= 0.85;
-        break;
-      default:
-        break;
-    }
-  }
-
-  // 3. Heartbeat (Maximum time) & Anti-chatter (Minimum time)
-  const rawMax = safeFinite(tag.maxTimeSec, 0);
-  const rawMin = safeFinite(tag.minTimeSec, 0);
-  const effectiveMinTime = rawMax > 0 && rawMin > rawMax ? rawMax : rawMin;
-
-  if (tag.loggingMode !== 'ondemand' && rawMax > 0) {
-    const minHeartbeatFactor = effectiveCycleSec / rawMax;
-    factor = Math.max(factor, Math.min(1.0, minHeartbeatFactor));
-  }
-
-  if (tag.loggingMode !== 'ondemand' && effectiveMinTime > effectiveCycleSec) {
-    const maxAllowedRateFactor = effectiveCycleSec / effectiveMinTime;
-    factor = Math.min(factor, maxAllowedRateFactor);
-  }
-
-  return Math.min(1.0, Math.max(0.001, factor));
-}
-
-/**
- * Calculates total data reduction factor (0.001 <= factor <= 1.0) vs raw continuous cyclic acquisition.
- */
+/** Effective write rate relative to raw cyclic logging of the same tag (0..1). */
 export function calculateDataReductionFactor(tag: MasterLoggingTag): number {
-  let modeBaseline = 1.0;
-  switch (tag.loggingMode) {
-    case 'ondemand':
-      modeBaseline = 0.02;
-      break;
-    case 'onchange':
-      modeBaseline = tag.dataType === 'Bool' ? 0.05 : 0.20;
-      break;
-    case 'cyclic':
-    default:
-      modeBaseline = 1.0;
-      break;
-  }
+  if (tag.loggingMode === 'ondemand') return Math.min(1, masterLoggingRate(tag));
+  const cyclic = 1 / effectiveCycleSec(tag.cycleSec, tag.cycleFactor);
+  return Math.min(1, masterLoggingRate(tag) / cyclic);
+}
 
-  const smoothingAndLimits = calculateSmoothingAndLimitsFactor(tag);
-  const effectiveCycleSec = Math.max(
-    0.01,
-    safeFinite(tag.cycleSec, 1) * Math.max(1, safeFinite(tag.cycleFactor, 1))
-  );
-
-  let combined = modeBaseline * smoothingAndLimits;
-
-  // Enforce heartbeat/anti-chatter against the combined factor
-  const rawMax = safeFinite(tag.maxTimeSec, 0);
-  const rawMin = safeFinite(tag.minTimeSec, 0);
-  const effectiveMinTime = rawMax > 0 && rawMin > rawMax ? rawMax : rawMin;
-
-  if (tag.loggingMode !== 'ondemand' && rawMax > 0) {
-    combined = Math.max(combined, Math.min(1.0, effectiveCycleSec / rawMax));
-  }
-  if (tag.loggingMode !== 'ondemand' && effectiveMinTime > effectiveCycleSec) {
-    combined = Math.min(combined, effectiveCycleSec / effectiveMinTime);
-  }
-
-  return Math.min(1.0, Math.max(0.001, combined));
+/** Records saved by smoothing and limits alone, percent. */
+export function smoothingSavedPct(tag: MasterLoggingTag): number {
+  const base = masterBaseRate(tag);
+  if (base <= 0) return 0;
+  return Math.max(0, Math.round((1 - masterLoggingRate(tag) / base) * 100));
 }
 
 /**
@@ -163,11 +70,11 @@ export function checkTagCompatibility(
 ): PlatformCompatibility {
   const reasonsRu: string[] = [];
   const reasonsEn: string[] = [];
-  const effectiveCycle = Math.max(0.01, safeFinite(tag.cycleSec, 1) * Math.max(1, safeFinite(tag.cycleFactor, 1)));
+  const effectiveCycle = effectiveCycleSec(tag.cycleSec, tag.cycleFactor);
 
   if (platform === 'unified') {
     let hasWarn = false;
-    if (tag.loggingMode === 'cyclic' && effectiveCycle < 0.5) {
+    if (tag.loggingMode === 'cyclic' && effectiveCycle < UNIFIED_MIN_LOGGING_CYCLE_SEC) {
       hasWarn = true;
       reasonsRu.push(`Цикл ${effectiveCycle} с ниже минимального цикла архивации WinCC Unified (500 мс).`);
       reasonsEn.push(`Cycle ${effectiveCycle}s is below the WinCC Unified minimum logging cycle (500 ms).`);
@@ -185,7 +92,7 @@ export function checkTagCompatibility(
   if (platform === 'comfort') {
     let hasLimitations = false;
 
-    if (tag.loggingMode === 'cyclic' && effectiveCycle < 1) {
+    if (tag.loggingMode === 'cyclic' && effectiveCycle < COMFORT_MIN_CYCLE_SEC) {
       hasLimitations = true;
       reasonsRu.push(`Цикл ${effectiveCycle} с ниже минимального цикла Comfort Panel (1 с).`);
       reasonsEn.push(`Cycle ${effectiveCycle}s is below the Comfort Panel minimum logging cycle (1 s).`);
@@ -226,11 +133,13 @@ export function checkTagCompatibility(
   }
 
   if (platform === 'professional') {
-    // Official Siemens WinCC Professional / V7 / V8 rule: Fast <= 1 min (60s), Slow > 1 min (> 60s)
-    const isFast = effectiveCycle <= 60;
+    const isFast = tag.loggingMode === 'cyclic' && effectiveCycle <= PRO_FAST_MAX_CYCLE_SEC;
     let hasLimitations = false;
 
-    if (isFast) {
+    if (tag.loggingMode !== 'cyclic') {
+      reasonsRu.push('Ациклический тег: назначение в TagLoggingSlow (таблицы SQL).');
+      reasonsEn.push('Acyclic tag: routed to TagLoggingSlow (standard SQL tables).');
+    } else if (isFast) {
       reasonsRu.push(`Цикл ${effectiveCycle} с <= 60 с: назначение в TagLoggingFast (бинарное сжатие ~16 Б).`);
       reasonsEn.push(`Cycle ${effectiveCycle}s <= 60s: routed to TagLoggingFast (binary compressed ~16 B).`);
     } else {
@@ -245,7 +154,7 @@ export function checkTagCompatibility(
 
     if (tag.loggingMode === 'ondemand') {
       hasLimitations = true;
-      reasonsRu.push('В расчёте WinCC Professional режим On demand аппроксимируется эквивалентным медленным циклом.');
+      reasonsRu.push('В расчёте WinCC Professional режим On demand заменяется эквивалентным медленным циклом.');
       reasonsEn.push('In WinCC Professional sizing, On demand is approximated as an equivalent slow cycle.');
     }
 
@@ -310,18 +219,8 @@ export function adaptMasterTagToUnified(
 
   const cycleSec = Math.max(0.01, safeFinite(tag.cycleSec, 1));
   const cycleFactor = Math.max(1, safeFinite(tag.cycleFactor, 1));
-  const effectiveCycleSec = cycleSec * cycleFactor;
-
-  let baseEntriesPerSec: number;
-  if (isOnDemand) {
-    baseEntriesPerSec = 0.02;
-  } else if (isOnChange) {
-    const onChangeBaseline = tag.dataType === 'Bool' ? 0.05 : 0.20;
-    baseEntriesPerSec = +((1 / effectiveCycleSec) * onChangeBaseline).toFixed(5);
-  } else {
-    const reductionFactor = calculateSmoothingAndLimitsFactor(tag);
-    baseEntriesPerSec = +((1 / effectiveCycleSec) * reductionFactor).toFixed(5);
-  }
+  // On change / on demand: rate before smoothing, because the engine applies smoothing itself.
+  const entriesPerSec = Number((isCyclic ? masterLoggingRate(tag) : masterBaseRate(tag)).toFixed(6));
 
   const resolvedDataLogId = resolveDataLogId(tag.targetLogName, options);
 
@@ -333,7 +232,7 @@ export function adaptMasterTagToUnified(
     mode: tag.loggingMode,
     cycleSec: isOnDemand ? 0 : cycleSec,
     cycleFactor: isOnDemand ? 1 : cycleFactor,
-    entriesPerSec: baseEntriesPerSec,
+    entriesPerSec,
     count: Math.max(1, Math.floor(safeFinite(tag.count, 1))),
     dataType: tag.dataType || 'Real',
     dataLogId: resolvedDataLogId,
@@ -363,6 +262,7 @@ export function adaptMasterTagToUnified(
     compressionMode: isCyclic ? tag.compressionMode || 'no_compression' : 'no_compression',
     compressionDelaySec: isCyclic ? tag.compressionDelaySec : undefined,
     sourceLog: isCyclic ? tag.sourceLog : undefined,
+    tia: tag.tia,
   };
 }
 
@@ -420,8 +320,9 @@ export function adaptMasterTagToComfort(
     );
   }
 
-  const effectiveCycle = Math.max(1, safeFinite(tag.cycleSec, 1) * Math.max(1, safeFinite(tag.cycleFactor, 1)));
-  if (mode === 'cyclic' && safeFinite(tag.cycleSec, 1) * Math.max(1, safeFinite(tag.cycleFactor, 1)) < 1) {
+  const requestedCycle = effectiveCycleSec(tag.cycleSec, tag.cycleFactor);
+  const effectiveCycle = Math.max(COMFORT_MIN_CYCLE_SEC, requestedCycle);
+  if (mode === 'cyclic' && requestedCycle < COMFORT_MIN_CYCLE_SEC) {
     warnings.push(
       lang === 'ru'
         ? `Тег "${tag.name}": цикл поднят до минимального для Comfort Panel (1 с).`
@@ -439,9 +340,11 @@ export function adaptMasterTagToComfort(
       description: tag.description || tag.name,
       mode,
       cycleSec: effectiveCycle,
+      entriesPerSec: mode === 'onchange' ? Number(masterBaseRate(tag).toFixed(6)) : undefined,
       count: Math.max(1, Math.floor(safeFinite(tag.count, 1))),
       dataType: tag.dataType || 'Real',
       dataLogId: resolvedDataLogId,
+      tia: tag.tia,
     },
     warnings,
   };
@@ -457,23 +360,20 @@ export function adaptMasterTagToProfessional(
   const lang = options?.lang || 'ru';
   const warnings: string[] = [];
 
-  const rawCycle = Math.max(0.01, safeFinite(tag.cycleSec, 1) * Math.max(1, safeFinite(tag.cycleFactor, 1)));
-  const reduction = calculateDataReductionFactor(tag);
-  // Reflect smoothing/ondemand/onchange reduction as effective cycle in Professional sizing
-  const effectiveCycle =
-    tag.loggingMode === 'ondemand'
-      ? Math.round(1 / Math.max(0.001, reduction))
-      : reduction < 1
-      ? +(rawCycle / reduction).toFixed(2)
-      : rawCycle;
+  const rawCycle = effectiveCycleSec(tag.cycleSec, tag.cycleFactor);
+  const rate = masterLoggingRate(tag);
+  // Professional sizing knows only cycles, so the reduced rate becomes an equivalent cycle
+  const effectiveCycle = rate > 0 ? Number((1 / rate).toFixed(2)) : rawCycle;
+  const savedPct = smoothingSavedPct(tag);
 
-  const archiveType: 'fast' | 'slow' = rawCycle <= 60 && tag.loggingMode === 'cyclic' ? 'fast' : 'slow';
+  const archiveType: 'fast' | 'slow' =
+    tag.loggingMode === 'cyclic' && rawCycle <= PRO_FAST_MAX_CYCLE_SEC ? 'fast' : 'slow';
 
   if (tag.loggingMode !== 'cyclic' || (tag.smoothingMode && tag.smoothingMode !== 'no_smoothing')) {
     warnings.push(
       lang === 'ru'
-        ? `Тег "${tag.name}": учтён коэффициент сжатия (${Math.round((1 - reduction) * 100)}%) через эквивалентный цикл ${effectiveCycle} с.`
-        : `Tag "${tag.name}": reduction factor (${Math.round((1 - reduction) * 100)}%) reflected via effective cycle ${effectiveCycle}s.`
+        ? `Тег "${tag.name}": частота записи учтена через эквивалентный цикл ${effectiveCycle} с (сглаживание -${savedPct}%).`
+        : `Tag "${tag.name}": write rate reflected via an equivalent cycle of ${effectiveCycle}s (smoothing -${savedPct}%).`
     );
   }
 
@@ -487,6 +387,7 @@ export function adaptMasterTagToProfessional(
       count: Math.max(1, Math.floor(safeFinite(tag.count, 1))),
       archiveType,
       dataType: tag.dataType || 'Real',
+      tia: tag.tia,
     },
     archiveType,
     warnings,
@@ -511,8 +412,9 @@ export function adaptUnifiedToMasterTag(
     description: ut.description || ut.name || '',
     dataType: ut.dataType || 'Real',
     loggingMode: ut.mode || 'cyclic',
-    cycleSec: ut.mode === 'ondemand' ? 0 : ut.cycleSec || 1,
+    cycleSec: ut.cycleSec || 1,
     cycleFactor: ut.cycleFactor || 1,
+    changeRatePerSec: ut.mode === 'cyclic' ? undefined : unifiedBaseRate(ut),
     count: Math.max(1, Math.floor(safeFinite(ut.count, 1))),
     targetLogName,
     triggerMode: ut.triggerMode || 'none',
@@ -529,6 +431,7 @@ export function adaptUnifiedToMasterTag(
     compressionMode: ut.compressionMode || 'no_compression',
     compressionDelaySec: ut.compressionDelaySec,
     sourceLog: ut.sourceLog,
+    tia: ut.tia,
   };
 }
 
@@ -552,11 +455,13 @@ export function adaptComfortToMasterTag(
     loggingMode: ct.mode,
     cycleSec: ct.cycleSec || 1,
     cycleFactor: 1,
+    changeRatePerSec: ct.mode === 'cyclic' ? undefined : comfortLoggingRate(ct),
     count: Math.max(1, Math.floor(safeFinite(ct.count, 1))),
     limitScope: 'no_limits',
     smoothingMode: 'no_smoothing',
     compressionMode: 'no_compression',
     targetLogName,
+    tia: ct.tia,
   };
 }
 
@@ -574,6 +479,7 @@ export function adaptProfessionalToMasterTag(pt: ProfessionalTag, idx: number = 
     limitScope: 'no_limits',
     smoothingMode: 'no_smoothing',
     compressionMode: 'no_compression',
-    targetLogName: pt.archiveType === 'fast' ? 'TagLoggingFast' : 'TagLoggingSlow',
+    targetLogName: isProFastTag(pt) ? 'TagLoggingFast' : 'TagLoggingSlow',
+    tia: pt.tia,
   };
 }

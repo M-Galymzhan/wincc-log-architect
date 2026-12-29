@@ -96,4 +96,27 @@ describe('WinCC Professional / V7-V8 Engine (MS SQL Server)', () => {
     expect(withAudit.totalStorageGb).toBeGreaterThan(withoutAudit.totalStorageGb);
     expect(withAudit.requiredIops).toBeGreaterThan(withoutAudit.requiredIops);
   });
+
+  it('applies the 50 GB database limit of SQL Server 2025 Express', () => {
+    const tags: ProfessionalTag[] = [
+      { id: '1', description: 'F', cycleSec: 0.5, count: 150, archiveType: 'fast', dataType: 'Real' },
+    ];
+    const cfg = makeProConfig({ retentionDays: 30, segmentPeriod: 'month' });
+    expect(calculateProfessional(tags, { ...cfg, sqlEdition: 'express' }, 'en').expressLimitExceeded).toBe(true);
+    const res2025 = calculateProfessional(tags, { ...cfg, sqlEdition: 'express_2025' }, 'en');
+    expect(res2025.expressLimitExceeded).toBe(false);
+    expect(res2025.sqlDatabaseLimitGb).toBe(50);
+  });
+
+  it('sizes alarms with 4000 B as Siemens states for Runtime Professional', () => {
+    const res = calculateProfessional(
+      [],
+      makeProConfig({ includeAlarmLogging: true, alarmsPerHour: 100, retentionDays: 100, databaseHeadroomPct: 0 }),
+      'en'
+    );
+    const payloadGb = (100 * 24 * 100 * 4000) / 1024 ** 3;
+    // Payload plus a small fixed part of every segment file
+    expect(res.alarmDatabaseSizeGb).toBeGreaterThan(payloadGb);
+    expect(res.alarmDatabaseSizeGb).toBeLessThan(payloadGb * 1.1);
+  });
 });

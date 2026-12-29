@@ -1,25 +1,30 @@
-# Siemens WinCC Log & Storage Architect (v3.1.0)
+# Siemens WinCC Log & Storage Architect (v3.2.0)
 > Engineering archive sizing, Flash endurance (TBW) modeling, Master Logging Tags editor, and TIA Portal (V14-V21+) / WinCC V7-V8 export workbench for Siemens WinCC Unified (SQLite WAL & MS SQL Server), Comfort/RT Advanced (RDB/CSV), and WinCC Professional (MS SQL Server).
 
 ## Core Capabilities
-- **WinCC Unified (Basic, Comfort MTP700-2200, PC Runtime)**: SQLite WAL 4 MB segment alignment, up to 400 segments/log, Unified Basic (50 tags, USB only) and Unified Comfort (5,000 tags, 50 logs, Slot X51 Data SD / USB X61-X64 supporting FAT32/NTFS/exFAT), plus WinCC Unified PC Runtime MS SQL Server mode (.mdf + 25% .ldf, Express 10 GB/segment check).
-- **WinCC Comfort & RT Advanced**: Hardware-specific record limits per log file: KTP400 Comfort (10,000), TP/KP700-2200 Comfort (50,000), WinCC RT Advanced PC (500,000); 400 total segments across all logs; Windows CE 6.0 FAT32 <= 32 GB SDHC / 4 GB max file check; circular effective retention calculation.
-- **WinCC Professional & WinCC V7/V8 (SCADA)**: Fast (<= 60s, ~16 B binary compressed) vs Slow (> 60s) Tag Logging split, active segment period (day/week/month), single-segment .mdf check against SQL Server Express 10 GB cap, 200 attached segments guideline, .ldf overhead, and storage array IOPS estimation.
-- **Master Logging Tags Hub & TIA Portal Export**: Swinging Door, deadband, and limit-scope modeling; cross-platform compatibility checks; direct export to TIA Portal XLSX (30-column Unified / 27-column Comfort Hmi Tags + Substitute Value Usage + Logging Config) and RFC 4180 formula-safe UTF-8 BOM CSV.
+- **WinCC Unified (Basic, Comfort MTP700-2200, PC Runtime)**: about 80 B per 32-bit value, 106 B per 64-bit value, 586 B per text value; SQLite segments in 4 MB steps plus about 0.5 MB overhead. Unified Basic: 50 tags, 10 logs, at most 50 MB per log and segment, USB only. Unified Comfort: 5,000 tags, 50 logs, Slot X51 or USB X61-X64. Shortest cycle 500 ms. Recommended segments in all logs: up to 1,000 (SQLite) or 3,000 (MS SQL). TIA Portal V17 and older: at most 500,000 entries per log including segments; V18 and newer: no entry limit.
+- **WinCC Comfort & RT Advanced**: entries per log INCLUDING all log segments: KTP400/KP400 10,000; TP/KP700-1200 20,000; TP/KP1500, TP1900, TP2200 50,000; WinCC RT Advanced 500,000. 400 segments across all logs, shortest cycle 1 s, FAT32 cards up to 32 GB. The calculator reports the retention that is really reached and can split tags into several logs.
+- **WinCC Professional & WinCC V7/V8 (SCADA)**: Fast (<= 60 s, about 16 B) and Slow (> 60 s) tag logging, up to 4,000 B per alarm, segment period day/week/month, .mdf check against the SQL Server Express database limit (10 GB up to 2022, 50 GB in 2025), up to 200 attached segments recommended by Siemens, .ldf and IOPS estimates.
+- **Master Logging Tags Hub & TIA Portal Export**: Swinging Door, deadband, and limit-scope modeling; cross-platform compatibility checks; import that merges the Hmi Tags and Logging Config sheets; export to TIA Portal XLSX that preserves connection, PLC type, path, scaling, and comments (30-column Unified / 27-column Comfort Hmi Tags + Substitute Value Usage + Logging Config) and RFC 4180 formula-safe UTF-8 BOM CSV.
 - **ISA-18.2 / IEC 62682 Alarm Rationalization**: 4-tier operator workload analysis (< 6 acceptable, 6-12 manageable, 12-30 demanding, > 30 alarms/h overload / alarm flood).
 - **Industrial Ethernet Bandwidth**: S7comm / OMS+ / OPC UA polling bandwidth, packet rate, and 100BASE-TX saturation.
 
 ## Verified Siemens Storage Order Numbers (MLFB)
-- `6AV2181-8XP00-0AX0` - SIMATIC SD Card 2 GB (SLC NAND, Comfort Panels)
+- `6AV2181-8XP00-0AX0` - SIMATIC SD Card 2 GB (Comfort Panels, over 100,000 cycles per data sheet)
 - `6AV6881-0AP40-0AA0` - SIMATIC SD Card 32 GB Indoor (Unified Comfort Slot X51)
 - `6AV6881-0AQ40-0AA0` - SIMATIC SD Card 32 GB Outdoor (Unified Comfort / Outdoor Slot X51)
 - `6ES7648-0DC60-0AA0` - SIMATIC IPC USB FlashDrive 16 GB (USB X61-X64 / IPC)
 
 ## Engineering Reference Sources (SIOS & Standards)
-- Siemens SIOS Entry ID 109782859: SIMATIC WinCC Unified System - Logging
-- Siemens SIOS Entry ID 109828368: SIMATIC WinCC Unified V19 System Manual
-- Siemens SIOS Entry ID 109746939: Logging Process Values and Alarms with WinCC (TIA Portal)
+- Siemens SIOS 109782859: WinCC Unified System - Logging (V17)
+- Siemens SIOS 109768002: switching from Comfort to Unified (V18)
+- Siemens SIOS 109746939: Logging Process Values and Alarms with WinCC (TIA Portal)
+- Siemens SIOS 34473263: number of segments connected to the SQL Server
+- docs.tia.siemens.cloud: performance features of Comfort, Unified Basic, and Unified Comfort Panels; WinCC Unified V21 readme
 - ANSI/ISA-18.2 / IEC 62682: Management of Alarm Systems for the Process Industries
+
+## Engineering Estimates (not published by Siemens)
+Endurance of 32 GB cards and USB drives by NAND class, share of records left after smoothing, RDB/CSV record size, .ldf size, IOPS, tag count of PC Runtime, network load.
 
 ## Canonical Application Routes
 - Russian Home (WinCC Unified): https://wincc-log-architect.vercel.app/ru

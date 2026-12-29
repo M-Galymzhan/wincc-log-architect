@@ -27,7 +27,20 @@ export const FlashWearChart: React.FC<FlashWearChartProps> = React.memo(
     const safeCap = Math.max(0.1, storageSizeGb);
     const maxScaleYears = 30;
 
-    const rows = NAND_BENCHMARKS.map((tier) => {
+    // The 2 GB SIMATIC card has its own figure in the data sheet and matches no NAND class
+    const tiers = NAND_BENCHMARKS.some((tier) => tier.pe === activePeCycles)
+      ? NAND_BENCHMARKS
+      : [
+          {
+            key: 'datasheet',
+            label: `${lang === 'ru' ? 'Карта' : 'Card'} (${Math.round(activePeCycles / 1000)}k)`,
+            pe: activePeCycles,
+          },
+          ...NAND_BENCHMARKS,
+        ];
+    const chartHeight = tiers.length * 22 + 12;
+
+    const rows = tiers.map((tier) => {
       const years =
         dailyWrittenGb > 0
           ? Math.min(maxScaleYears, (safeCap * tier.pe) / (dailyWrittenGb * 365))
@@ -45,7 +58,7 @@ export const FlashWearChart: React.FC<FlashWearChartProps> = React.memo(
       <div className="space-y-2">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-            {lang === 'ru' ? 'Ресурс Flash по классам NAND' : 'Flash Lifespan by NAND Class'}
+            {lang === 'ru' ? 'Ресурс Flash, оценка' : 'Flash lifespan, estimate'}
           </span>
           <span className="text-xs font-mono num-tabular text-slate-600 dark:text-slate-400">
             {dailyWrittenGb >= 0.01
@@ -55,7 +68,7 @@ export const FlashWearChart: React.FC<FlashWearChartProps> = React.memo(
         </div>
 
         <svg
-          viewBox="0 0 340 122"
+          viewBox={`0 0 340 ${chartHeight}`}
           className="w-full h-auto"
           role="img"
           aria-label={chartLabel}
@@ -65,7 +78,7 @@ export const FlashWearChart: React.FC<FlashWearChartProps> = React.memo(
             x1={84 + (5 / maxScaleYears) * 196}
             y1={4}
             x2={84 + (5 / maxScaleYears) * 196}
-            y2={116}
+            y2={chartHeight - 6}
             stroke="currentColor"
             className="text-slate-300 dark:text-slate-700"
             strokeWidth={1}
@@ -115,7 +128,7 @@ export const FlashWearChart: React.FC<FlashWearChartProps> = React.memo(
                   x={288}
                   y={y + 11}
                   fontSize="10"
-                  fontFamily="var(--font-geist-mono), monospace"
+                  fontFamily="var(--font-mono)"
                   fontWeight={row.isActive ? '700' : '500'}
                   fill="currentColor"
                   className={
@@ -124,7 +137,7 @@ export const FlashWearChart: React.FC<FlashWearChartProps> = React.memo(
                       : 'text-slate-600 dark:text-slate-400'
                   }
                 >
-                  {row.years >= 30 ? '30+ y' : `${row.years.toFixed(1)} y`}
+                  {row.years >= 30 ? '30+' : row.years.toFixed(1)} {lang === 'ru' ? 'лет' : 'y'}
                 </text>
               </g>
             );

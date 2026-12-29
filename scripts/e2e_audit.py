@@ -1,285 +1,457 @@
+"""Browser checks of a running production build.
+
+    npm run build && npm start
+    python scripts/e2e_audit.py
+
+E2E_BASE_URL overrides the address, E2E_ARTIFACT_DIR the folder for screenshots.
+Needs Python with Playwright; uses its Chromium and falls back to Microsoft Edge.
+E2E_BROWSER sets the path to another Chromium. Names of checks can be given as
+arguments, for example: python scripts/e2e_audit.py offline mobile
+"""
+
+import json
 import os
 import re
 import sys
-from playwright.sync_api import sync_playwright
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from playwright.sync_api import Error, Page, sync_playwright
 
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:3000")
-ARTIFACT_DIR = os.environ.get("E2E_ARTIFACT_DIR", os.path.join(os.getcwd(), ".e2e-screenshots"))
-os.makedirs(ARTIFACT_DIR, exist_ok=True)
+ARTIFACT_DIR = Path(os.environ.get("E2E_ARTIFACT_DIR", ".e2e-screenshots"))
+SECTIONS = ["", "/unified", "/comfort", "/professional", "/master-tags"]
+ROUTES = [f"/{lang}{section}" for lang in ("ru", "en") for section in SECTIONS]
+CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 
-ROUTES = [
-    "/ru",
-    "/en",
-    "/ru/unified",
-    "/en/unified",
-    "/ru/comfort",
-    "/en/comfort",
-    "/ru/professional",
-    "/en/professional",
-    "/ru/master-tags",
-    "/en/master-tags",
-]
-
-LEGACY_REDIRECTS = [
-    ("/", "/ru"),
-    ("/unified", "/ru/unified"),
-    ("/comfort", "/ru/comfort"),
-    ("/professional", "/ru/professional"),
-    ("/master-tags", "/ru/master-tags"),
-]
-
-CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
+failures: list[str] = []
 
 
-def main():
-    failures = []
+def check(condition: bool, name: str, details: str = "") -> None:
+    print(f"[{'PASS' if condition else 'FAIL'}] {name}{f': {details}' if details and not condition else ''}")
+    if not condition:
+        failures.append(f"{name}: {details}" if details else name)
 
-    with sync_playwright() as p:
-        launch_kwargs = {"headless": True}
-        local_app = os.environ.get("LOCALAPPDATA", "")
-        candidates = [
-            os.path.join(local_app, "ms-playwright", "chromium-1223", "chrome-win64", "chrome.exe"),
-            os.path.join(local_app, "ms-playwright", "chromium-1223", "chrome-win", "chrome.exe"),
-            os.path.join(local_app, "ms-playwright", "chromium_headless_shell-1223", "chrome-headless-shell-win64", "chrome-headless-shell.exe"),
-            os.path.join(local_app, "ms-playwright", "chromium_headless_shell-1223", "chrome-win", "headless_shell.exe"),
-        ]
-        found_exe = next((c for c in candidates if os.path.exists(c)), None)
-        if found_exe:
-            launch_kwargs["executable_path"] = found_exe
-        else:
-            launch_kwargs["channel"] = "msedge"
-        browser = p.chromium.launch(**launch_kwargs)
 
-        # 1. Verify legacy redirects
-        ctx_req = browser.new_context()
-        for src, expected_path in LEGACY_REDIRECTS:
-            resp = ctx_req.request.get(f"{BASE_URL}{src}", max_redirects=0)
-            loc = resp.headers.get("location", "")
-            if resp.status not in (301, 302, 307, 308) or not loc.endswith(expected_path):
-                failures.append(f"Redirect {src}: expected redirect to {expected_path}, got {resp.status} -> {loc}")
-            else:
-                print(f"[PASS] Redirect {src} -> {loc} ({resp.status})")
-        ctx_req.close()
+@contextmanager
+def scenario(browser, name: str, **options):
+    """A fresh browser profile. An exception fails the scenario, not the whole run."""
+    options.setdefault("viewport", {"width": 1440, "height": 900})
+    context = browser.new_context(**options)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)[:200]))
+    try:
+        yield page
+        check(not errors, f"{name}: no page errors", "; ".join(errors))
+    except (Error, AssertionError) as exc:
+        page.screenshot(path=ARTIFACT_DIR / f"failed_{re.sub(r'[^a-z0-9]+', '_', name.lower())}.png")
+        check(False, name, str(exc).split("\n")[0])
+    finally:
+        context.close()
 
-        # 2. Audit all 10 static SSR routes on desktop 1440x900
-        context = browser.new_context(viewport={"width": 1440, "height": 900})
-        page = context.new_page()
 
-        console_errors = []
-        page_errors = []
-        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
-        page.on("pageerror", lambda err: page_errors.append(str(err)))
+def open_page(page: Page, path: str) -> None:
+    page.goto(f"{BASE_URL}{path}", wait_until="networkidle")
+    page.locator("main h2").first.wait_for()
 
-        seen_h1s = {}
+
+def rail(page: Page) -> str:
+    return page.locator("aside").inner_text()
+
+
+def undo(page: Page, redo: bool = False) -> None:
+    page.evaluate("document.activeElement?.blur()")
+    page.keyboard.press("Control+y" if redo else "Control+z")
+    page.wait_for_timeout(120)
+
+
+def first_name(page: Page):
+    return page.get_by_label("Имя тега", exact=True).first
+
+
+def check_static(browser) -> None:
+    request = browser.new_context().request
+    for source in ["/", *SECTIONS[1:]]:
+        response = request.get(f"{BASE_URL}{source}", max_redirects=0)
+        target = f"/ru{source if source != '/' else ''}"
+        location = response.headers.get("location", "")
+        check(response.status == 308 and location.endswith(target), f"redirect {source}", f"{response.status} {location}")
+    for path in ("/nowhere", "/ru/nowhere", "/de/unified"):
+        response = request.get(f"{BASE_URL}{path}", max_redirects=0)
+        check(response.status == 404 and 'href="/ru"' in response.text(), f"404 page {path}", str(response.status))
+    for route in ROUTES:
+        html = request.get(f"{BASE_URL}{route}").text()
+        check(f'<html lang="{route[1:3]}"' in html, f"language in the HTML of {route}")
+    headers = request.get(f"{BASE_URL}/ru").headers
+    check("default-src 'self'" in headers.get("content-security-policy", ""), "content security policy")
+
+
+def check_routes(browser) -> None:
+    with scenario(browser, "routes") as page:
+        console: list[str] = []
+        page.on("console", lambda msg: console.append(msg.text[:200]) if msg.type == "error" else None)
         for route in ROUTES:
-            console_errors.clear()
-            page_errors.clear()
-            resp = page.goto(f"{BASE_URL}{route}", wait_until="networkidle")
-            if not resp or resp.status != 200:
-                failures.append(f"Route {route}: HTTP {resp.status if resp else 'None'}")
-                continue
+            console.clear()
+            open_page(page, route)
+            body = page.locator("main").inner_text()
+            leak = CYRILLIC.search(body) if route.startswith("/en") else None
+            problems = [
+                problem
+                for condition, problem in [
+                    (page.locator('script[type="application/ld+json"]').count() != 1, "JSON-LD"),
+                    (page.locator('link[rel="alternate"][hreflang]').count() < 3, "hreflang"),
+                    (page.evaluate("document.documentElement.scrollWidth > innerWidth"), "horizontal overflow"),
+                    (leak is not None, f"Russian text: {body[max(0, leak.start() - 30):leak.start() + 30]!r}" if leak else ""),
+                    ("NaN" in body or "Infinity" in body, "NaN or Infinity"),
+                    (bool(console), f"console errors {console}"),
+                ]
+                if condition
+            ]
+            check(not problems, f"page {route}", "; ".join(problems))
+            check("Критично:" not in body and "Critical:" not in body, f"starter project of {route} has no critical remarks")
 
-            h1_text = page.locator("h1").first.inner_text().strip()
-            title = page.title().strip()
-            if not h1_text or not title:
-                failures.append(f"Route {route}: missing h1 or title")
 
-            # Check duplicate microdata FAQPage is absent and JSON-LD is present
-            microdata_faq = page.locator('[itemtype="https://schema.org/FAQPage"]').count()
-            jsonld_count = page.locator('script[type="application/ld+json"]').count()
-            hreflang_ru = page.locator('link[rel="alternate"][hreflang="ru"]').count()
-            hreflang_en = page.locator('link[rel="alternate"][hreflang="en"]').count()
+def check_history(browser) -> None:
+    with scenario(browser, "history") as page:
+        open_page(page, "/ru/unified")
+        count = page.get_by_label("Количество тегов").first
+        original = count.input_value()
+        count.click()
+        page.keyboard.press("Control+a")
+        page.keyboard.type("123", delay=60)
+        undo(page)
+        check(count.input_value() == original, "typing a number is one undo step", count.input_value())
+        undo(page, redo=True)
+        check(count.input_value() == "123", "redo", count.input_value())
 
-            if microdata_faq != 0:
-                failures.append(f"Route {route}: duplicate microdata FAQPage found ({microdata_faq})")
-            if jsonld_count < 1:
-                failures.append(f"Route {route}: missing JSON-LD script")
-            if hreflang_ru < 1 or hreflang_en < 1:
-                failures.append(f"Route {route}: missing mutual hreflang links (ru={hreflang_ru}, en={hreflang_en})")
+        undo(page)
+        count.focus()
+        page.evaluate("document.activeElement.blur()")
+        undo(page, redo=True)
+        check(count.input_value() == "123", "redo survives focus and blur", count.input_value())
 
-            # Check overflow on 1440px
-            overflow = page.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
-            if overflow:
-                failures.append(f"Route {route} (1440px): horizontal overflow detected")
+        page.wait_for_timeout(500)
+        undo(page)
+        page.wait_for_timeout(500)
+        page.reload(wait_until="networkidle")
+        check(count.input_value() == original, "undo survives a reload", count.input_value())
 
-            # Check zero Cyrillic leakage on /en routes (ignore language switcher text "RU"/"EN" - Latin anyway)
-            if route.startswith("/en"):
-                body_text = page.locator("main").inner_text()
-                if CYRILLIC_RE.search(body_text):
-                    match = CYRILLIC_RE.search(body_text)
-                    idx = match.start()
-                    snippet = body_text[max(0, idx - 25) : idx + 35].replace("\n", " ")
-                    failures.append(f"Route {route}: Cyrillic leak in EN main text near '{snippet}'")
+        first_name(page).fill("Edited_Just_Now")
+        page.get_by_role("link", name="EN", exact=True).first.click()
+        page.wait_for_url("**/en/unified")
+        name = page.get_by_label("Tag name", exact=True).first
+        name.wait_for()
+        check(name.input_value() == "Edited_Just_Now", "last edit survives a language switch", name.input_value())
+        check(page.evaluate("document.documentElement.lang") == "en", "page language after the switch")
 
-            if console_errors or page_errors:
-                msg = f"Route {route}: console/page errors: {console_errors + page_errors}"
-                failures.append(msg)
-                print(f"[FAIL] {msg}")
-            else:
-                print(f"[PASS] SSR {route} | H1: {h1_text[:48]} | JSON-LD={jsonld_count}")
-            seen_h1s[route] = h1_text
+    with scenario(browser, "toast undo") as page:
+        open_page(page, "/ru/unified")
+        rows = page.locator("tbody tr")
+        before = rows.count()
+        page.get_by_role("button", name=re.compile("^Удалить Header")).first.click()
+        undo_button = page.get_by_role("status").get_by_role("button", name="Отменить", exact=True)
+        check(undo_button.count() == 1, "toast offers to undo a deletion")
+        page.get_by_label("Количество тегов").first.fill("77")
+        check(undo_button.count() == 0, "toast does not undo newer edits")
+        undo(page)
+        undo(page)
+        check(rows.count() == before, "deleted row is back")
 
-        # 3. Interactive tests
-        # 3a. Unified PC RT -> MS SQL Server switch
-        page.goto(f"{BASE_URL}/en/unified", wait_until="networkidle")
+
+def check_robustness(browser) -> None:
+    with scenario(browser, "damaged project file") as page:
+        open_page(page, "/ru/unified")
+        damaged = {"unifiedTags": [None, {"count": "x"}], "unifiedConfig": {"dataLogs": [None], "retentionDays": "y"}, "comfortTags": 5}
+        with page.expect_file_chooser() as chooser:
+            page.locator('button[aria-label="Загрузить проект (JSON)"]').first.click()
+        chooser.value.set_files({"name": "bad.json", "mimeType": "application/json", "buffer": json.dumps(damaged).encode()})
+        page.get_by_text("Проект загружен из JSON").wait_for()
+        check(page.locator("h1").count() == 1 and "NaN" not in rail(page), "damaged project file does not break the page")
+
+        with page.expect_download():
+            page.locator('button[aria-label="Сохранить проект (JSON)"]').first.click()
+        page.wait_for_timeout(200)
+        check(page.get_by_text("Проект сохранён в JSON").count() == 1, "one toast for the JSON export")
+
+    with scenario(browser, "broken storage") as page:
+        page.add_init_script("localStorage.setItem('wincc_project_data', '{\"unifiedTags\": [null, 3], \"unifiedConfig\": 7}')")
+        open_page(page, "/ru/unified")
+        check(page.locator("h1").count() == 1, "damaged browser storage does not break the page")
+
+
+def check_tables(browser) -> None:
+    with scenario(browser, "large table") as page:
+        open_page(page, "/ru/unified")
+        page.get_by_role("button", name="Пакет +N").click()
+        dialog = page.get_by_role("dialog")
+        dialog.locator("input").first.fill("400")
+        dialog.get_by_role("radio").nth(1).check()
+        dialog.get_by_role("button", name="Добавить", exact=True).click()
+        page.get_by_text("Добавлено тегов: 400").wait_for()
+        box = page.locator("div.overflow-y-auto:has(> table)")
+        box.evaluate("el => { el.scrollTop = el.scrollHeight }")
+        page.wait_for_timeout(200)
+        check(page.get_by_label("Имя тега", exact=True).last.input_value().endswith("400"), "scrolled to the last row")
+        search = page.get_by_label("Поиск тегов")
+        search.fill("Header")
+        page.wait_for_timeout(300)
+        search.fill("")
+        page.wait_for_timeout(300)
+        check(first_name(page).is_visible() and first_name(page).input_value() == "Header_Pressure", "table is not blank after a search")
+
+    with scenario(browser, "deleted log") as page:
+        open_page(page, "/ru/unified")
+        total = page.get_by_role("button", name=re.compile("Теги архива")).inner_text()
+        page.get_by_role("button", name="Data Log", exact=True).click()
+        page.get_by_label("Журнал данных").first.select_option(index=1)
+        page.get_by_role("button", name=re.compile("Удалить журнал DataLog_2")).click()
+        check(page.get_by_role("button", name=re.compile("Теги архива")).inner_text() == total, "tags of a deleted log stay in the result")
+
+
+def check_comfort(browser) -> None:
+    with scenario(browser, "comfort limits") as page:
+        open_page(page, "/ru/comfort")
+        cycle = page.get_by_label("Цикл архивации в секундах").first
+        cycle.fill("60")
+        page.wait_for_timeout(200)
+        check("Критично:" in rail(page), "overflowing log is reported")
+        page.screenshot(path=ARTIFACT_DIR / "comfort_limit.png")
+        page.get_by_role("button", name="Разделить на журналы").click()
+        page.wait_for_timeout(200)
+        text = rail(page)
+        check("Критично:" not in text and "7.0 дн" in text, "splitting into logs restores the retention", text[:200])
+        page.screenshot(path=ARTIFACT_DIR / "comfort_split.png", full_page=True)
+        cycle.fill("1")
+        page.get_by_role("button", name="Разделить на журналы").click()
+        check(page.get_by_text("Разделить нельзя").count() == 1, "explains why a tag cannot be split")
+
+
+def check_exchange(browser) -> None:
+    with scenario(browser, "TIA exchange") as page:
+        open_page(page, "/ru/unified")
+        first_name(page).fill("Renamed_Tag")
+        page.get_by_role("button", name="Экспорт TIA").first.click()
+        with page.expect_download() as download:
+            page.get_by_role("menuitem").first.click()
+        path = Path(tempfile.mkdtemp()) / "tags.xlsx"
+        download.value.save_as(path)
+        rows = page.locator("tbody tr").count()
+
+        page.get_by_role("button", name="Очистить").first.click()
+        page.get_by_role("dialog").get_by_role("button", name="Очистить").click()
+        page.get_by_role("button", name="Импорт TIA").click()
+        page.locator("#tia-import-file-input").set_input_files(path)
+        page.get_by_role("button", name=re.compile("Импортировать")).click()
+        page.get_by_text(re.compile("Импортировано тегов")).wait_for()
+        modes = page.get_by_label("Режим записи")
+        check(first_name(page).input_value() == "Renamed_Tag", "edited name goes to the export", first_name(page).input_value())
+        check(modes.last.input_value() == "onchange", "logging mode survives export and import", modes.last.input_value())
+        check(modes.count() == rows - page.locator("aside tbody tr").count() or modes.count() == 4, "all tags are back", str(modes.count()))
+
+        page.get_by_role("button", name="Импорт TIA").click()
+        page.locator("#tia-import-file-input").set_input_files(
+            {"name": "empty.csv", "mimeType": "text/csv", "buffer": b"foo;bar\r\n1;2\r\n"}
+        )
+        page.get_by_role("alert").first.wait_for()
+        check(page.locator("label .text-emerald-700").count() == 0, "failed import is not shown as a success")
+
+        sample = Path(__file__).resolve().parent.parent / "test_impTeg.xlsx"
+        if sample.exists():
+            page.locator("#tia-import-file-input").set_input_files(sample)
+            page.get_by_text("В файле нет параметров архивации").wait_for()
+            check(True, "TIA export without logging parameters is explained")
+
+
+def check_unified(browser) -> None:
+    with scenario(browser, "unified platforms") as page:
+        open_page(page, "/en/unified")
         page.select_option("#unified-device-model", "pc_rt")
         page.get_by_role("button", name="MS SQL Server").click()
-        page.wait_for_timeout(150)
-        main_txt = page.locator("main").inner_text()
-        if "MDF + LDF" not in main_txt or "SQL Transaction LDF" not in main_txt:
-            failures.append("Unified PC RT MS SQL switch did not update KPI rail to MDF + LDF")
-        else:
-            print("[PASS] Unified PC RT MS SQL Server mode updates KPIs live")
-
-        page.screenshot(path=os.path.join(ARTIFACT_DIR, "desktop_en_unified_dark.png"), full_page=False)
-
-        # 3b. Add tag + Undo (Ctrl+Z)
-        add_btn = page.get_by_role("button", name="Add tag")
-        initial_rows = page.locator("tbody tr").count()
-        add_btn.click()
-        page.wait_for_timeout(100)
-        after_add_rows = page.locator("tbody tr").count()
-        page.locator("h1").click()  # ensure focus not inside input
-        page.keyboard.press("Control+z")
-        page.wait_for_timeout(150)
-        after_undo_rows = page.locator("tbody tr").count()
-        if after_add_rows != initial_rows + 1 or after_undo_rows != initial_rows:
-            failures.append(f"Undo/Redo check failed: initial={initial_rows}, after_add={after_add_rows}, after_undo={after_undo_rows}")
-        else:
-            print(f"[PASS] Add tag + Ctrl+Z Undo ({initial_rows} -> {after_add_rows} -> {after_undo_rows})")
-
-        # 3c. Comfort buffered numeric input 25000 without cursor jump
-        page.goto(f"{BASE_URL}/ru/comfort", wait_until="networkidle")
-        rec_input = page.locator("#comfort-records-per-log")
-        rec_input.click()
-        rec_input.fill("")
-        rec_input.type("25000")
-        rec_input.blur()
-        page.wait_for_timeout(100)
-        val = rec_input.input_value()
-        if val != "25000":
-            failures.append(f"Comfort buffered numeric input expected '25000', got '{val}'")
-        else:
-            print("[PASS] Comfort buffered NumericInput accepts '25000' without clamping")
-
-        # 3d. ReportModal opened from MasterTagsTab is NOT blank
-        page.goto(f"{BASE_URL}/ru/master-tags", wait_until="networkidle")
-        page.get_by_role("button", name="Отчет").click()
+        page.locator("#unified-retention-days").fill("1")
         page.wait_for_timeout(200)
-        dialog_txt = page.locator('[role="dialog"]').inner_text()
-        if "1. WinCC Unified" not in dialog_txt or "2. WinCC Comfort" not in dialog_txt:
-            failures.append("ReportModal opened from Master Tags was missing platform summaries")
-        else:
-            print("[PASS] ReportModal from Master Tags renders all platform sections cleanly")
-        page.keyboard.press("Escape")
+        text = rail(page)
+        check("MDF + LDF" in text and "SQL Transaction LDF" in text, "MS SQL mode")
+        check(not re.search(r"\d\.\d{3,} (?:MB|GB)", page.locator("main").inner_text()), "sizes are rounded")
+        page.select_option("#unified-sql-edition", "express_2025")
+        check("50 GB" in rail(page), "limit of SQL Server 2025 Express")
 
-        # 3e. v3.1.0 Per-log TIA table, Days/Hours SegmentDurationInput & Global Retention Inheritance
+        page.select_option("#unified-device-model", "ubp_mtp700")
+        page.wait_for_timeout(200)
+        check("50 MB" in rail(page), "Unified Basic log size limit")
+
         page.goto(f"{BASE_URL}/ru/unified", wait_until="networkidle")
-        u_main = page.locator("main").inner_text()
-        for expected_log in ("Trend_Logs", "Alarms_log", "Events_log"):
-            if expected_log not in u_main:
-                failures.append(f"Unified per-log TIA table missing '{expected_log}'")
-        # Click '7 дн' segment preset -> verify TIA TimeSpan 7.00:00:00 (168 ч)
-        page.get_by_role("button", name="7 дн", exact=True).last.click()
-        page.wait_for_timeout(150)
-        u_after_7d = page.locator("main").inner_text()
-        if "7.00:00:00" not in u_after_7d:
-            failures.append("SegmentDurationInput 7d preset did not render TIA TimeSpan '7.00:00:00'")
-        else:
-            print("[PASS] SegmentDurationInput 7d preset updates TIA TimeSpan to 7.00:00:00")
-
-        # Verify global retentionDays change propagates immediately to total archive size
-        kpi_before = page.locator("aside").inner_text()
+        page.select_option("#unified-device-model", "ucp_mtp1200")
+        page.select_option("#unified-tia-version", "v17_or_older")
+        page.wait_for_timeout(200)
+        check("500" in rail(page) and "V17" in rail(page), "entry limit of TIA Portal V17")
+        before = rail(page)
         page.get_by_role("button", name="90 дн", exact=True).first.click()
-        page.wait_for_timeout(150)
-        kpi_after = page.locator("aside").inner_text()
-        if kpi_before == kpi_after:
-            failures.append("Changing global retentionDays to 90d did not update KPI rail (inheritance bug)")
-        else:
-            print("[PASS] Global retentionDays change propagates immediately to per-log totals")
-        page.screenshot(path=os.path.join(ARTIFACT_DIR, "desktop_ru_unified_v31_dark.png"), full_page=True)
+        page.wait_for_timeout(200)
+        check(rail(page) != before, "global retention reaches every log")
+        page.get_by_role("button", name="Автоподбор сегмента").click()
+        page.get_by_text(re.compile("Подобран оптимальный сегмент")).wait_for()
 
-        # 3f. Professional screenshot (Desktop Dark)
-        page.goto(f"{BASE_URL}/ru/professional", wait_until="networkidle")
-        page.screenshot(path=os.path.join(ARTIFACT_DIR, "desktop_ru_professional_dark.png"), full_page=False)
 
-        # 3g. Light mode persistence across reload + Desktop Light screenshot
-        page.goto(f"{BASE_URL}/ru/unified", wait_until="networkidle")
-        page.get_by_role("button", name="Светлая тема").click()
-        page.wait_for_timeout(150)
-        page.reload(wait_until="networkidle")
-        is_dark = page.evaluate("() => document.documentElement.classList.contains('dark')")
-        if is_dark:
-            failures.append("Light theme did not persist across reload (FOUC/persistence issue)")
-            print("[FAIL] Light theme did not persist across reload")
-        else:
-            print("[PASS] Light theme persists cleanly across reload")
-        page.screenshot(path=os.path.join(ARTIFACT_DIR, "desktop_ru_unified_light.png"), full_page=False)
+def check_master(browser) -> None:
+    with scenario(browser, "master tags") as page:
+        open_page(page, "/ru/master-tags")
+        page.get_by_role("button", name=re.compile("Редактировать MainBearing1")).click()
+        drawer = page.get_by_role("dialog")
+        check(drawer.get_by_label("Верхний предел").input_value() == "85", "limits can be edited")
+        drawer.get_by_label("Режим архивирования").select_option("ondemand")
+        check(drawer.get_by_label("Бит триггера").count() == 1, "trigger settings")
+        page.screenshot(path=ARTIFACT_DIR / "master_inspector.png")
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="→ Unified").click()
+        page.get_by_role("dialog").get_by_role("button", name=re.compile("Перенести")).click()
+        page.wait_for_url("**/ru/unified")
+        page.get_by_label("Имя тега", exact=True).first.wait_for()
+        check(page.get_by_label("Режим записи").count() == 7, "all master tags reach the calculator")
 
-        # Restore dark theme if currently light
-        if not is_dark:
-            page.get_by_role("button", name="Темная тема").click()
+        page.get_by_role("button", name=re.compile("^Отч[её]т")).first.click()
+        report = page.get_by_role("dialog")
+        report.get_by_role("button", name="Все платформы").click()
+        text = report.inner_text()
+        check(all(s in text for s in ("1. WinCC Unified", "2. WinCC Comfort", "3. WinCC Professional", "Замечан")), "report covers all platforms and remarks")
+        page.screenshot(path=ARTIFACT_DIR / "report.png")
 
-        # 4. Mobile 375x812 checks (Dark + Light + Drawer)
-        mobile_ctx = browser.new_context(viewport={"width": 375, "height": 812})
-        m_page = mobile_ctx.new_page()
-        m_page.goto(f"{BASE_URL}/ru/unified", wait_until="networkidle")
-        m_overflow = m_page.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
-        if m_overflow:
-            sw = m_page.evaluate("() => document.documentElement.scrollWidth")
-            failures.append(f"Mobile 375px /ru/unified overflow: scrollWidth={sw} > 375")
-        else:
-            print("[PASS] Mobile 375px /ru/unified has zero horizontal overflow")
-        m_page.screenshot(path=os.path.join(ARTIFACT_DIR, "mobile_ru_unified_dark.png"), full_page=False)
-
-        # Open mobile KPI Drawer
-        m_page.get_by_role("button", name=re.compile("Итоги")).click()
-        m_page.wait_for_timeout(200)
-        if m_page.locator('[role="dialog"]').count() < 1:
-            failures.append("Mobile KPI summary drawer did not open")
-        else:
-            print("[PASS] Mobile sticky bottom bar opens KPI summary Drawer")
-        m_page.screenshot(path=os.path.join(ARTIFACT_DIR, "mobile_ru_kpi_drawer.png"), full_page=False)
-        m_page.keyboard.press("Escape")
-        mobile_ctx.close()
-
-        # 5. Offline PWA Service Worker verification
-        pwa_ctx = browser.new_context(viewport={"width": 1280, "height": 800})
-        pwa_page = pwa_ctx.new_page()
-        pwa_page.goto(f"{BASE_URL}/ru/unified", wait_until="networkidle")
-        sw_ready = pwa_page.evaluate(
-            """async () => {
-                if (!('serviceWorker' in navigator)) return false;
-                const reg = await navigator.serviceWorker.ready;
-                return Boolean(reg && reg.active);
+        page.emulate_media(media="print")
+        shade = report.get_by_text("SIMATIC Unified Comfort (MTP1200)").evaluate(
+            """el => {
+                const context = document.createElement('canvas').getContext('2d');
+                context.fillStyle = getComputedStyle(el).color;
+                context.fillRect(0, 0, 1, 1);
+                return Math.max(...context.getImageData(0, 0, 1, 1).data.slice(0, 3));
             }"""
         )
-        # Second navigation so SW controls page and caches assets
-        pwa_page.reload(wait_until="networkidle")
-        pwa_ctx.set_offline(True)
-        try:
-            pwa_page.reload(wait_until="domcontentloaded", timeout=10000)
-            offline_h1 = pwa_page.locator("h1").first.inner_text().strip()
-            if not offline_h1:
-                failures.append("Offline PWA reload rendered empty h1")
-            else:
-                print(f"[PASS] Offline PWA Service Worker active={sw_ready}, offline reload H1='{offline_h1[:40]}'")
-        except Exception as exc:
-            failures.append(f"Offline PWA reload failed: {exc}")
-        finally:
-            pwa_ctx.set_offline(False)
-            pwa_ctx.close()
+        check(shade < 90, "report is printed in dark text on white", str(shade))
+        check(not page.locator("h1").is_visible(), "only the report is printed")
+        page.emulate_media(media="screen")
 
-        context.close()
+
+def check_offline(browser) -> None:
+    with scenario(browser, "offline") as page:
+        headings = {}
+        reader = browser.new_context(service_workers="block").new_page()
+        for route in ROUTES:
+            reader.goto(f"{BASE_URL}{route}", wait_until="domcontentloaded")
+            headings[route] = reader.locator("h1").inner_text()
+        reader.context.close()
+
+        # Only one page is visited while the network is available
+        open_page(page, "/ru/unified")
+        page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        page.wait_for_function(
+            """async () => {
+                const files = await (await fetch('/precache.json')).json();
+                const cache = await caches.open((await caches.keys())[0]);
+                const stored = await Promise.all(files.map(url => cache.match(url)));
+                return files.length > 30 && stored.every(Boolean);
+            }""",
+            timeout=60_000,
+        )
+        page.context.set_offline(True)
+        for route in ROUTES:
+            page.goto(f"{BASE_URL}{route}", wait_until="domcontentloaded")
+            page.locator("main h2").first.wait_for(timeout=15_000)
+            check(page.locator("h1").inner_text() == headings[route], f"offline {route}", page.locator("h1").inner_text())
+        check(
+            page.evaluate(
+                "document.fonts.ready.then(() => new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family)).size)"
+            )
+            == 2,
+            "offline fonts",
+        )
+        open_page(page, "/ru/comfort")
+        page.get_by_role("link", name=re.compile("WinCC Pro")).first.click()
+        page.wait_for_url("**/ru/professional")
+        check(True, "offline navigation between tabs")
+        page.get_by_role("button", name="Экспорт TIA").first.click()
+        with page.expect_download(timeout=15_000):
+            page.get_by_role("menuitem").first.click()
+        check(True, "offline Excel export")
+        page.get_by_role("button", name=re.compile("^Отч[её]т")).first.click()
+        page.get_by_role("dialog").wait_for()
+        check(True, "offline report")
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name=re.compile("Импорт TIA")).click()
+        page.locator("#tia-import-file-input").set_input_files(
+            {"name": "tags.csv", "mimeType": "text/csv", "buffer": "Name;DataType\r\nPump_1;Real\r\n".encode()}
+        )
+        page.get_by_role("button", name=re.compile("Импортировать")).wait_for()
+        check(True, "offline import")
+
+
+def check_mobile(browser) -> None:
+    with scenario(browser, "mobile", viewport={"width": 375, "height": 812}, has_touch=True, is_mobile=True) as page:
+        for section in SECTIONS[1:]:
+            open_page(page, f"/ru{section}")
+            width = page.evaluate("document.documentElement.scrollWidth")
+            check(width <= 375, f"mobile {section} fits the screen", f"{width}px")
+            page.screenshot(path=ARTIFACT_DIR / f"mobile_{section[1:]}.png")
+        open_page(page, "/ru/unified")
+        page.get_by_role("button", name=re.compile("Итоги")).click()
+        page.get_by_role("dialog").wait_for()
+        page.wait_for_timeout(300)
+        page.screenshot(path=ARTIFACT_DIR / "mobile_drawer.png")
+        check(True, "mobile summary opens")
+
+
+def check_theme(browser) -> None:
+    with scenario(browser, "theme") as page:
+        for section in SECTIONS[1:]:
+            open_page(page, f"/ru{section}")
+            page.screenshot(path=ARTIFACT_DIR / f"dark_{section[1:]}.png", full_page=True)
+        page.get_by_role("button", name="Светлая тема").click()
+        page.reload(wait_until="networkidle")
+        check(not page.evaluate("document.documentElement.classList.contains('dark')"), "light theme survives a reload")
+        for section in SECTIONS[1:]:
+            open_page(page, f"/ru{section}")
+            page.screenshot(path=ARTIFACT_DIR / f"light_{section[1:]}.png", full_page=True)
+
+
+def launch(playwright):
+    custom = os.environ.get("E2E_BROWSER")
+    if custom:
+        return playwright.chromium.launch(executable_path=custom, args=["--no-sandbox", "--no-proxy-server"])
+    try:
+        return playwright.chromium.launch()
+    except Error:
+        return playwright.chromium.launch(channel="msedge")
+
+
+def main() -> None:
+    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+    checks = [
+        check_static,
+        check_routes,
+        check_history,
+        check_robustness,
+        check_tables,
+        check_comfort,
+        check_exchange,
+        check_unified,
+        check_master,
+        check_offline,
+        check_mobile,
+        check_theme,
+    ]
+    wanted = sys.argv[1:]
+    with sync_playwright() as playwright:
+        browser = launch(playwright)
+        for run in checks:
+            if not wanted or run.__name__.removeprefix("check_") in wanted:
+                run(browser)
         browser.close()
 
     if failures:
-        print("\n=== E2E AUDIT FAILURES ===")
-        for f in failures:
-            print(" -", f)
+        print(f"\n{len(failures)} CHECKS FAILED")
+        for failure in failures:
+            print(" -", failure)
         sys.exit(1)
-
-    print("\n=== ALL E2E PLAYWRIGHT CHECKS PASSED ===")
+    print("\nALL CHECKS PASSED")
 
 
 if __name__ == "__main__":

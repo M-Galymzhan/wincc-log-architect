@@ -6,23 +6,29 @@ import {
   ComfortLogFormat,
   Language,
   CalculatedComfortLogItem,
-  Isa18AlarmAssessment,
   ComfortAlarmLogConfig,
   TagDataType,
 } from '../types';
 import { calculateComfortNetwork } from './networkEngine';
-import { getMediumPeCycles } from './unifiedEngine';
+import { estimateFlashLife } from './flashEndurance';
+import { formatRetention, groupByLog, safeCount, safeFinite } from './common';
+import { comfortLoggingRate, tagCount } from './loggingRates';
+import { assessIsa18 } from './isa18';
+import { IssueCollector } from './warnings';
+import { getStorageMountPath } from './storagePaths';
 
-function safeFinite(val: number | undefined, fallback: number): number {
-  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
-}
+const MB = 1024 * 1024;
 
 export interface ComfortModelSpecs {
   model: ComfortDeviceModel;
   isPcRt: boolean;
+  /** Entries per log INCLUDING all log segments (Siemens performance features). */
   maxRecordsPerLog: number;
   maxLogs: number;
   maxTotalSegments: number;
+  maxTagsPerLog: number;
+  /** Sensible "Data records per log" that leaves ten segments inside the limit. */
+  defaultRecordsPerSegment: number;
   minCycleSec: number;
   maxStorageGb: number;
   maxRateWarn: number;
@@ -31,78 +37,140 @@ export interface ComfortModelSpecs {
   labelEn: string;
 }
 
+const PANEL_BASE = {
+  isPcRt: false,
+  maxTotalSegments: 400,
+  minCycleSec: 1,
+  maxStorageGb: 32,
+  maxRateWarn: 15,
+  maxRateCrit: 50,
+} as const;
+
+const COMFORT_MODELS: Record<ComfortDeviceModel, ComfortModelSpecs> = {
+  ktp400_comfort: {
+    ...PANEL_BASE,
+    model: 'ktp400_comfort',
+    maxRecordsPerLog: 10_000,
+    maxLogs: 10,
+    maxTagsPerLog: 100,
+    defaultRecordsPerSegment: 1_000,
+    labelRu: 'SIMATIC KTP400 Comfort',
+    labelEn: 'SIMATIC KTP400 Comfort',
+  },
+  comfort_panel: {
+    ...PANEL_BASE,
+    model: 'comfort_panel',
+    maxRecordsPerLog: 20_000,
+    maxLogs: 50,
+    maxTagsPerLog: 2_048,
+    defaultRecordsPerSegment: 2_000,
+    labelRu: 'SIMATIC Comfort Panel 7-12" (TP/KP700-1200)',
+    labelEn: 'SIMATIC Comfort Panel 7-12" (TP/KP700-1200)',
+  },
+  comfort_panel_15_22: {
+    ...PANEL_BASE,
+    model: 'comfort_panel_15_22',
+    maxRecordsPerLog: 50_000,
+    maxLogs: 50,
+    maxTagsPerLog: 2_048,
+    defaultRecordsPerSegment: 5_000,
+    labelRu: 'SIMATIC Comfort Panel 15-22" (TP/KP1500-2200)',
+    labelEn: 'SIMATIC Comfort Panel 15-22" (TP/KP1500-2200)',
+  },
+  rt_advanced: {
+    model: 'rt_advanced',
+    isPcRt: true,
+    maxRecordsPerLog: 500_000,
+    maxLogs: 100,
+    maxTotalSegments: 400,
+    maxTagsPerLog: Infinity,
+    defaultRecordsPerSegment: 50_000,
+    minCycleSec: 1,
+    maxStorageGb: Infinity,
+    maxRateWarn: 100,
+    maxRateCrit: 250,
+    labelRu: 'WinCC Runtime Advanced (ПК)',
+    labelEn: 'WinCC Runtime Advanced (PC)',
+  },
+};
+
 export function getComfortModelSpecs(
   deviceModel: ComfortDeviceModel | undefined,
   deviceType: ComfortConfig['deviceType']
 ): ComfortModelSpecs {
-  const resolved: ComfortDeviceModel =
-    deviceModel || (deviceType === 'rt_advanced' ? 'rt_advanced' : 'comfort_panel');
-
-  if (resolved === 'rt_advanced' || deviceType === 'rt_advanced') {
-    return {
-      model: 'rt_advanced',
-      isPcRt: true,
-      maxRecordsPerLog: 500000,
-      maxLogs: 100,
-      maxTotalSegments: 400,
-      minCycleSec: 0.5,
-      maxStorageGb: Infinity,
-      maxRateWarn: 100,
-      maxRateCrit: 250,
-      labelRu: 'WinCC Runtime Advanced (PC)',
-      labelEn: 'WinCC Runtime Advanced (PC)',
-    };
-  }
-
-  if (resolved === 'ktp400_comfort') {
-    return {
-      model: 'ktp400_comfort',
-      isPcRt: false,
-      maxRecordsPerLog: 10000,
-      maxLogs: 10,
-      maxTotalSegments: 400,
-      minCycleSec: 1,
-      maxStorageGb: 32,
-      maxRateWarn: 15,
-      maxRateCrit: 50,
-      labelRu: 'SIMATIC KTP400 Comfort',
-      labelEn: 'SIMATIC KTP400 Comfort',
-    };
-  }
-
-  // TP/KP700 - TP/KP2200 Comfort Panel official Siemens system limit: 50,000 entries/log
-  return {
-    model: 'comfort_panel',
-    isPcRt: false,
-    maxRecordsPerLog: 50000,
-    maxLogs: 50,
-    maxTotalSegments: 400,
-    minCycleSec: 1,
-    maxStorageGb: 32,
-    maxRateWarn: 15,
-    maxRateCrit: 50,
-    labelRu: 'SIMATIC Comfort Panel (TP/KP700-2200)',
-    labelEn: 'SIMATIC Comfort Panel (TP/KP700-2200)',
-  };
+  if (deviceType === 'rt_advanced') return COMFORT_MODELS.rt_advanced;
+  return COMFORT_MODELS[deviceModel || 'comfort_panel'] || COMFORT_MODELS.comfort_panel;
 }
 
-export function getComfortDataTypeBytes(dataType: TagDataType | undefined, format: ComfortLogFormat): number {
+/** Record size on the panel. Siemens does not publish it, so these are engineering estimates. */
+export function getComfortDataTypeBytes(
+  dataType: TagDataType | undefined,
+  format: ComfortLogFormat
+): number {
   const isRdb = format === 'rdb';
   switch (dataType) {
     case 'Bool':
       return isRdb ? 24 : 52;
     case 'Int':
       return isRdb ? 28 : 58;
-    case 'DInt':
-    case 'Real':
-      return isRdb ? 32 : 65;
     case 'LReal':
       return isRdb ? 40 : 76;
     case 'String':
       return isRdb ? 96 : 140;
+    case 'DInt':
+    case 'Real':
     default:
       return isRdb ? 32 : 65;
   }
+}
+
+function getComfortAlarmBytes(format: ComfortLogFormat): number {
+  return format === 'rdb' ? 180 : 220;
+}
+
+const COMFORT_AUDIT_BYTES = 250;
+
+interface LogSizingInput {
+  entriesPerDay: number;
+  bytesPerRecord: number;
+  retentionDays: number;
+  recordsPerSegment: number;
+  method: 'circular' | 'segmented';
+  limit: number;
+}
+
+/**
+ * Sizes one log. For a segmented circular log Siemens counts the entries of all segments:
+ * data records per log x number of segments must stay within the device limit.
+ */
+export function sizeComfortLog(input: LogSizingInput) {
+  const rawRecordsPerLog = Math.max(1, Math.floor(input.recordsPerSegment));
+  const recordsPerLog = Math.min(input.limit, rawRecordsPerLog);
+  const requiredRecords = Math.ceil(input.entriesPerDay * input.retentionDays);
+  const active = requiredRecords > 0;
+
+  const maxSegments =
+    input.method === 'circular' ? 1 : Math.max(1, Math.floor(input.limit / recordsPerLog));
+  const files = active ? Math.min(maxSegments, Math.ceil(requiredRecords / recordsPerLog)) : 0;
+  const capacityRecords = files * recordsPerLog;
+  const storedRecords = Math.min(requiredRecords, capacityRecords);
+
+  return {
+    rawRecordsPerLog,
+    recordsPerLog,
+    exceededRecordsLimit: rawRecordsPerLog > input.limit,
+    requiredRecords,
+    capacityRecords,
+    recommendedLogFiles: files,
+    actualRetentionDays:
+      input.entriesPerDay > 0
+        ? Math.min(input.retentionDays, capacityRecords / input.entriesPerDay)
+        : input.retentionDays,
+    retentionLimited: requiredRecords > input.limit,
+    logsNeeded: active ? Math.ceil(requiredRecords / input.limit) : 0,
+    fileSizeMb: (Math.min(requiredRecords, recordsPerLog) * input.bytesPerRecord) / MB,
+    totalLogMb: (storedRecords * input.bytesPerRecord) / MB,
+  };
 }
 
 export function calculateComfort(
@@ -112,21 +180,21 @@ export function calculateComfort(
 ): ComfortResult {
   const specs = getComfortModelSpecs(config.deviceModel, config.deviceType);
   const retentionDays = Math.max(1, Math.floor(safeFinite(config.retentionDays, 30)));
-  const globalRawRecordsPerLog = Math.max(
+  const globalRecordsPerLog = Math.max(
     100,
-    Math.floor(safeFinite(config.recordsPerLog, specs.maxRecordsPerLog))
+    Math.floor(safeFinite(config.recordsPerLog, specs.defaultRecordsPerSegment))
   );
   const globalFormat: ComfortLogFormat = config.format || 'rdb';
   const globalLogMethod = config.logMethod || 'segmented';
 
   const rawStorageGb = safeFinite(config.storageSizeGb, 0);
-  const storageCapMb =
-    rawStorageGb > 0
-      ? Math.max(64, rawStorageGb * 1024)
-      : Math.max(64, safeFinite(config.storageMediumMb, 2048));
+  const storageCapMb = Math.max(
+    64,
+    rawStorageGb > 0 ? rawStorageGb * 1024 : safeFinite(config.storageMediumMb, 2048)
+  );
   const storageCapGb = storageCapMb / 1024;
+  const logPath = getStorageMountPath('comfort', config.storageMedium, specs.isPcRt);
 
-  // 1. Setup Data Logs
   const dataLogConfigs =
     config.dataLogs && config.dataLogs.length > 0
       ? config.dataLogs
@@ -134,510 +202,324 @@ export function calculateComfort(
           {
             id: 'default_data_log',
             name: 'Data_Log_1',
-            recordsPerLog: globalRawRecordsPerLog,
-            logMethod: globalLogMethod,
-            format: globalFormat,
+            recordsPerLog: globalRecordsPerLog,
             enabled: true,
           },
         ];
 
-  // 2. Setup Alarm Logs (respect includeAlarms === false)
   const alarmLogConfigs: ComfortAlarmLogConfig[] =
     config.includeAlarms === false
       ? []
       : config.alarmLogs && config.alarmLogs.length > 0
-      ? config.alarmLogs
-      : config.includeAlarms && safeFinite(config.alarmsPerDay, 0) > 0
-      ? [
-          {
-            id: 'alarms_log',
-            name: 'Alarms_log',
-            entriesPerDay: Math.max(0, safeFinite(config.alarmsPerDay, 0)),
-            recordsPerLog: Math.min(20000, specs.maxRecordsPerLog),
-            logMethod: 'segmented',
-            format: globalFormat,
-            enabled: true,
-          },
-        ]
-      : [];
+        ? config.alarmLogs
+        : config.includeAlarms && safeFinite(config.alarmsPerDay, 0) > 0
+          ? [
+              {
+                id: 'alarms_log',
+                name: 'Alarms_log',
+                entriesPerDay: Math.max(0, safeFinite(config.alarmsPerDay, 0)),
+                recordsPerLog: specs.defaultRecordsPerSegment,
+                enabled: true,
+              },
+            ]
+          : [];
 
   const logItems: CalculatedComfortLogItem[] = [];
-  const enabledDataTagsForNetwork: ComfortTag[] = [];
+  const networkTags: ComfortTag[] = [];
   let totalRatePerSec = 0;
   let totalTagsCount = 0;
   let hasSubMinCycleTag = false;
   let dailyWrittenMb = 0;
 
-  const defaultPath = specs.isPcRt ? 'C:\\Logs' : '\\Storage Card SD\\Logs';
-
-  // 3. Process Data Logs
-  dataLogConfigs.forEach((dl, index) => {
-    const assignedTags = tags.filter((tItem) => {
-      if (dataLogConfigs.length === 1) return true;
-      if (tItem.dataLogId) return tItem.dataLogId === dl.id;
-      return index === 0;
+  const pushLog = (params: {
+    id: string;
+    name: string;
+    category: CalculatedComfortLogItem['category'];
+    categoryNameRu: string;
+    categoryNameEn: string;
+    format: ComfortLogFormat;
+    method: 'circular' | 'segmented';
+    entriesPerDay: number;
+    bytesPerRecord: number;
+    retentionDays: number;
+    recordsPerSegment: number;
+    tagCount?: number;
+    enabled: boolean;
+  }) => {
+    const size = sizeComfortLog({
+      entriesPerDay: params.entriesPerDay,
+      bytesPerRecord: params.bytesPerRecord,
+      retentionDays: params.retentionDays,
+      recordsPerSegment: params.recordsPerSegment,
+      method: params.method,
+      limit: specs.maxRecordsPerLog,
     });
+    dailyWrittenMb += (params.entriesPerDay * params.bytesPerRecord) / MB;
+    totalRatePerSec += params.entriesPerDay / 86400;
+    logItems.push({
+      id: params.id,
+      name: params.name,
+      category: params.category,
+      categoryNameRu: params.categoryNameRu,
+      categoryNameEn: params.categoryNameEn,
+      format: params.format,
+      logMethod: params.method,
+      entriesPerDay: params.entriesPerDay,
+      retentionDays: params.retentionDays,
+      tagCount: params.tagCount,
+      maxRecordsLimit: specs.maxRecordsPerLog,
+      ...size,
+      totalLogGb: size.totalLogMb / 1024,
+      storageOccupancyPct: (size.totalLogMb / storageCapMb) * 100,
+      path: logPath,
+      enabled: params.enabled,
+    });
+  };
 
+  // 1. Data logs
+  const tagsByLog = groupByLog(tags, dataLogConfigs, (tag) => tag.dataLogId);
+  dataLogConfigs.forEach((dl, index) => {
     const isEnabled = dl.enabled !== false;
-    const dlFormat: ComfortLogFormat = dl.format || globalFormat;
-    let dlRatePerSec = 0;
-    let dlTagCount = 0;
-    let dlWeightedBytesPerSec = 0;
+    const format: ComfortLogFormat = dl.format || globalFormat;
+    let ratePerSec = 0;
+    let bytesPerSec = 0;
+    let count = 0;
 
     if (isEnabled) {
-      assignedTags.forEach((tag) => {
-        const count = Math.max(0, Math.floor(safeFinite(tag.count, 0)));
-        if (count === 0) return;
-
-        enabledDataTagsForNetwork.push(tag);
-
-        let rate = 1 / 60;
-        if (tag.mode === 'cyclic') {
-          const cycle = Math.max(0.01, safeFinite(tag.cycleSec, 1));
-          if (cycle < specs.minCycleSec) hasSubMinCycleTag = true;
-          rate = 1 / cycle;
+      (tagsByLog.get(dl.id) || []).forEach((tag) => {
+        const qty = tagCount(tag);
+        if (qty === 0) return;
+        networkTags.push(tag);
+        if (tag.mode === 'cyclic' && safeFinite(tag.cycleSec, 1) < specs.minCycleSec) {
+          hasSubMinCycleTag = true;
         }
-        const entryBytes = getComfortDataTypeBytes(tag.dataType, dlFormat);
-        dlRatePerSec += rate * count;
-        dlTagCount += count;
-        dlWeightedBytesPerSec += rate * count * entryBytes;
+        const rate = comfortLoggingRate(tag) * qty;
+        ratePerSec += rate;
+        bytesPerSec += rate * getComfortDataTypeBytes(tag.dataType, format);
+        count += qty;
       });
     }
 
-    const dlEntriesPerDay = Math.round(dlRatePerSec * 86400);
-    const dlAvgBytesPerRec = dlRatePerSec > 0 ? dlWeightedBytesPerSec / dlRatePerSec : getComfortDataTypeBytes('Real', dlFormat);
-    const dlRetentionDays = Math.max(1, Math.floor(safeFinite(dl.retentionDays, retentionDays)));
-    const dlTotalRecords = Math.round(dlEntriesPerDay * dlRetentionDays);
-    const dlRawRecordsPerLog = Math.max(100, Math.floor(safeFinite(dl.recordsPerLog, globalRawRecordsPerLog)));
-    const dlExceededLimit = dlRawRecordsPerLog > specs.maxRecordsPerLog;
-    const dlRecordsPerLog = Math.min(specs.maxRecordsPerLog, dlRawRecordsPerLog);
-    const dlMethod = dl.logMethod || globalLogMethod;
-
-    const dlRecommendedFiles =
-      isEnabled && dlTotalRecords > 0
-        ? dlMethod === 'circular'
-          ? 1
-          : Math.max(1, Math.ceil(dlTotalRecords / dlRecordsPerLog))
-        : 0;
-
-    const dlActualRetentionDays =
-      dlMethod === 'circular' && dlEntriesPerDay > 0
-        ? Math.min(dlRetentionDays, dlRecordsPerLog / dlEntriesPerDay)
-        : dlRetentionDays;
-
-    const dlSingleFileSizeMb =
-      isEnabled && dlTotalRecords > 0
-        ? (Math.min(dlTotalRecords, dlRecordsPerLog) * dlAvgBytesPerRec) / (1024 * 1024)
-        : 0;
-
-    const dlTotalLogMb =
-      isEnabled && dlTotalRecords > 0
-        ? dlMethod === 'circular'
-          ? dlSingleFileSizeMb
-          : (dlTotalRecords * dlAvgBytesPerRec) / (1024 * 1024)
-        : 0;
-
-    if (isEnabled && dlEntriesPerDay > 0) {
-      dailyWrittenMb += (dlWeightedBytesPerSec * 86400) / (1024 * 1024);
-    }
-
-    logItems.push({
+    totalTagsCount += count;
+    pushLog({
       id: dl.id,
       name: dl.name || `Data_Log_${index + 1}`,
       category: 'data',
       categoryNameRu: 'Журнал значений (Data Log)',
       categoryNameEn: 'Process Value Archive',
-      format: dlFormat,
-      logMethod: dlMethod,
-      entriesPerDay: dlEntriesPerDay,
-      retentionDays: dlRetentionDays,
-      actualRetentionDays: Number(dlActualRetentionDays.toFixed(2)),
-      recordsPerLog: dlRecordsPerLog,
-      rawRecordsPerLog: dlRawRecordsPerLog,
-      maxRecordsLimit: specs.maxRecordsPerLog,
-      exceededRecordsLimit: dlExceededLimit,
-      recommendedLogFiles: dlRecommendedFiles,
-      fileSizeMb: dlSingleFileSizeMb,
-      totalLogMb: dlTotalLogMb,
-      totalLogGb: dlTotalLogMb / 1024,
-      storageOccupancyPct: (dlTotalLogMb / storageCapMb) * 100,
-      path: defaultPath,
+      format,
+      method: dl.logMethod || globalLogMethod,
+      entriesPerDay: Math.round(ratePerSec * 86400),
+      bytesPerRecord: ratePerSec > 0 ? bytesPerSec / ratePerSec : getComfortDataTypeBytes('Real', format),
+      retentionDays: Math.max(1, Math.floor(safeFinite(dl.retentionDays, retentionDays))),
+      recordsPerSegment: Math.max(100, safeFinite(dl.recordsPerLog, globalRecordsPerLog)),
+      tagCount: count,
       enabled: isEnabled,
     });
-
-    if (isEnabled) {
-      totalRatePerSec += dlRatePerSec;
-      totalTagsCount += dlTagCount;
-    }
   });
 
-  // 4. Process Alarm Logs (sum manual background + assigned alarmTags, unassigned -> first log)
-  const alarmTags = config.alarmTags || [];
+  // 2. Alarm logs: manual background rate plus the detailed alarm table
+  const alarmsByLog = groupByLog(config.alarmTags || [], alarmLogConfigs, (at) => at.alarmLogId);
   alarmLogConfigs.forEach((al, index) => {
     const isEnabled = al.enabled !== false;
-    const mappedAlarmTags = alarmTags.filter((at) =>
-      at.alarmLogId ? at.alarmLogId === al.id : index === 0
+    const assigned = alarmsByLog.get(al.id) || [];
+    const fromTable = assigned.reduce(
+      (sum, at) => sum + Math.max(0, safeFinite(at.eventsPerDay, 0)) * safeCount(at.count, 1),
+      0
     );
-    const tagDerived = mappedAlarmTags.reduce((acc, cur) => {
-      const ev = Math.max(0, safeFinite(cur.eventsPerDay, 0));
-      const cnt = Math.max(0, Math.floor(safeFinite(cur.count, 1)));
-      return acc + ev * cnt;
-    }, 0);
-
-    const manualEntries = Math.max(0, Math.floor(safeFinite(al.entriesPerDay, 0)));
-    const alEntriesPerDay = isEnabled ? Math.round(manualEntries + tagDerived) : 0;
-
-    const alRatePerSec = alEntriesPerDay / 86400;
-    const alRetentionDays = Math.max(1, Math.floor(safeFinite(al.retentionDays, retentionDays)));
-    const alTotalRecords = Math.round(alEntriesPerDay * alRetentionDays);
-    const alFormat: ComfortLogFormat = al.format || globalFormat;
-    // Realistic Comfort alarm record size (text, timestamp, class, ack): ~180 B RDB / ~220 B CSV
-    const alBytesPerRecord = alFormat === 'rdb' ? 180 : 220;
-    const alRawRecordsPerLog = Math.max(100, Math.floor(safeFinite(al.recordsPerLog, Math.min(20000, specs.maxRecordsPerLog))));
-    const alExceededLimit = alRawRecordsPerLog > specs.maxRecordsPerLog;
-    const alRecordsPerLog = Math.min(specs.maxRecordsPerLog, alRawRecordsPerLog);
-    const alMethod = al.logMethod || 'segmented';
-
-    const alRecommendedFiles =
-      isEnabled && alTotalRecords > 0
-        ? alMethod === 'circular'
-          ? 1
-          : Math.max(1, Math.ceil(alTotalRecords / alRecordsPerLog))
-        : 0;
-
-    const alActualRetentionDays =
-      alMethod === 'circular' && alEntriesPerDay > 0
-        ? Math.min(alRetentionDays, alRecordsPerLog / alEntriesPerDay)
-        : alRetentionDays;
-
-    const alSingleFileSizeMb =
-      isEnabled && alTotalRecords > 0
-        ? (Math.min(alTotalRecords, alRecordsPerLog) * alBytesPerRecord) / (1024 * 1024)
-        : 0;
-
-    const alTotalLogMb =
-      isEnabled && alTotalRecords > 0
-        ? alMethod === 'circular'
-          ? alSingleFileSizeMb
-          : (alTotalRecords * alBytesPerRecord) / (1024 * 1024)
-        : 0;
-
-    if (isEnabled && alEntriesPerDay > 0) {
-      dailyWrittenMb += (alEntriesPerDay * alBytesPerRecord) / (1024 * 1024);
-    }
-
-    logItems.push({
+    const format: ComfortLogFormat = al.format || globalFormat;
+    pushLog({
       id: al.id,
       name: al.name || `Alarms_log_${index + 1}`,
       category: 'alarm',
       categoryNameRu: 'Аварийный журнал (Alarm Log)',
       categoryNameEn: 'Alarm & Event Archive',
-      format: alFormat,
-      logMethod: alMethod,
-      entriesPerDay: alEntriesPerDay,
-      retentionDays: alRetentionDays,
-      actualRetentionDays: Number(alActualRetentionDays.toFixed(2)),
-      recordsPerLog: alRecordsPerLog,
-      rawRecordsPerLog: alRawRecordsPerLog,
-      maxRecordsLimit: specs.maxRecordsPerLog,
-      exceededRecordsLimit: alExceededLimit,
-      recommendedLogFiles: alRecommendedFiles,
-      fileSizeMb: alSingleFileSizeMb,
-      totalLogMb: alTotalLogMb,
-      totalLogGb: alTotalLogMb / 1024,
-      storageOccupancyPct: (alTotalLogMb / storageCapMb) * 100,
-      path: defaultPath,
+      format,
+      method: al.logMethod || 'segmented',
+      entriesPerDay: isEnabled ? Math.round(safeCount(al.entriesPerDay) + fromTable) : 0,
+      bytesPerRecord: getComfortAlarmBytes(format),
+      retentionDays: Math.max(1, Math.floor(safeFinite(al.retentionDays, retentionDays))),
+      recordsPerSegment: Math.max(100, safeFinite(al.recordsPerLog, specs.defaultRecordsPerSegment)),
+      tagCount: assigned.reduce((sum, at) => sum + safeCount(at.count, 1), 0),
       enabled: isEnabled,
     });
-
-    if (isEnabled) {
-      totalRatePerSec += alRatePerSec;
-    }
   });
 
-  // 4b. Process Audit Trail (GMP / 21 CFR Part 11)
-  if (config.includeAudit && safeFinite(config.auditEntriesPerDay, 0) > 0) {
-    const auditEntriesPerDay = Math.max(0, Math.floor(safeFinite(config.auditEntriesPerDay, 0)));
-    const auditRetentionDays = retentionDays;
-    const auditTotalRecords = Math.round(auditEntriesPerDay * auditRetentionDays);
-    const auditFormat = globalFormat;
-    const auditBytesPerRecord = 250;
-    const auditRawRecordsPerLog = globalRawRecordsPerLog;
-    const auditExceededLimit = auditRawRecordsPerLog > specs.maxRecordsPerLog;
-    const auditRecordsPerLog = Math.min(specs.maxRecordsPerLog, auditRawRecordsPerLog);
-    const auditMethod = globalLogMethod;
-
-    const auditRecommendedFiles =
-      auditTotalRecords > 0
-        ? auditMethod === 'circular'
-          ? 1
-          : Math.max(1, Math.ceil(auditTotalRecords / auditRecordsPerLog))
-        : 0;
-
-    const auditActualRetentionDays =
-      auditMethod === 'circular' && auditEntriesPerDay > 0
-        ? Math.min(auditRetentionDays, auditRecordsPerLog / auditEntriesPerDay)
-        : auditRetentionDays;
-
-    const auditSingleFileSizeMb =
-      auditTotalRecords > 0
-        ? (Math.min(auditTotalRecords, auditRecordsPerLog) * auditBytesPerRecord) / (1024 * 1024)
-        : 0;
-
-    const auditTotalLogMb =
-      auditTotalRecords > 0
-        ? auditMethod === 'circular'
-          ? auditSingleFileSizeMb
-          : (auditTotalRecords * auditBytesPerRecord) / (1024 * 1024)
-        : 0;
-
-    dailyWrittenMb += (auditEntriesPerDay * auditBytesPerRecord) / (1024 * 1024);
-
-    logItems.push({
+  // 3. Audit Trail (GMP / 21 CFR Part 11)
+  const auditEntriesPerDay = config.includeAudit ? safeCount(config.auditEntriesPerDay) : 0;
+  if (auditEntriesPerDay > 0) {
+    pushLog({
       id: 'audit_trail',
       name: 'Audit_Trail',
       category: 'audit',
       categoryNameRu: 'Электронный аудит (Audit Trail)',
       categoryNameEn: 'Electronic Audit Trail',
-      format: auditFormat,
-      logMethod: auditMethod,
+      format: globalFormat,
+      method: globalLogMethod,
       entriesPerDay: auditEntriesPerDay,
-      retentionDays: auditRetentionDays,
-      actualRetentionDays: Number(auditActualRetentionDays.toFixed(2)),
-      recordsPerLog: auditRecordsPerLog,
-      rawRecordsPerLog: auditRawRecordsPerLog,
-      maxRecordsLimit: specs.maxRecordsPerLog,
-      exceededRecordsLimit: auditExceededLimit,
-      recommendedLogFiles: auditRecommendedFiles,
-      fileSizeMb: auditSingleFileSizeMb,
-      totalLogMb: auditTotalLogMb,
-      totalLogGb: auditTotalLogMb / 1024,
-      storageOccupancyPct: (auditTotalLogMb / storageCapMb) * 100,
-      path: defaultPath,
+      bytesPerRecord: COMFORT_AUDIT_BYTES,
+      retentionDays,
+      recordsPerSegment: globalRecordsPerLog,
       enabled: true,
     });
-
-    totalRatePerSec += auditEntriesPerDay / 86400;
   }
 
-  // 5. Totals
-  const activeLogItems = logItems.filter((i) => i.enabled && i.totalLogMb > 0);
+  // 4. Totals
+  const activeLogItems = logItems.filter((i) => i.enabled && i.requiredRecords > 0);
   const totalStorageUsedMb = activeLogItems.reduce((acc, item) => acc + item.totalLogMb, 0);
   const totalStorageUsedGb = totalStorageUsedMb / 1024;
   const storageOccupancyPct = (totalStorageUsedMb / storageCapMb) * 100;
-
-  const recordsPerDay = Math.round(
-    activeLogItems.reduce((acc, item) => acc + item.entriesPerDay, 0)
-  );
-  const totalRecordsForPeriod = Math.round(
-    activeLogItems.reduce((acc, item) => acc + item.entriesPerDay * item.actualRetentionDays, 0)
+  const recordsPerDay = activeLogItems.reduce((acc, item) => acc + item.entriesPerDay, 0);
+  const totalRecordsForPeriod = activeLogItems.reduce(
+    (acc, item) => acc + Math.min(item.requiredRecords, item.capacityRecords),
+    0
   );
   const totalSegmentsAcrossAllLogs = activeLogItems.reduce(
     (acc, item) => acc + item.recommendedLogFiles,
     0
   );
-
-  const maxFilesLog =
+  const maxFilesLog = activeLogItems.reduce<CalculatedComfortLogItem | undefined>(
+    (max, cur) => (!max || cur.recommendedLogFiles > max.recommendedLogFiles ? cur : max),
+    undefined
+  );
+  const retentionLimited = activeLogItems.some((i) => i.retentionLimited);
+  const minActualRetentionDays =
     activeLogItems.length > 0
-      ? activeLogItems.reduce(
-          (max, cur) => (cur.recommendedLogFiles > max.recommendedLogFiles ? cur : max),
-          activeLogItems[0]
-        )
-      : logItems[0];
-  const recommendedLogFiles = maxFilesLog ? maxFilesLog.recommendedLogFiles : 0;
-  const fileSizeMb = maxFilesLog ? maxFilesLog.fileSizeMb : 0;
+      ? Math.min(...activeLogItems.map((i) => i.actualRetentionDays))
+      : retentionDays;
 
-  // 6. Flash Wear & Endurance (FAT32 ~2.0x directory update amplification on Windows CE)
-  const dailyWrittenGb = (dailyWrittenMb * 2.0) / 1024;
-  const mediumKey =
-    config.storageMedium ||
-    (storageCapGb <= 2 ? 'sd_2g' : storageCapGb <= 32 ? 'sd_32g_indoor' : 'sd_custom');
-  const { peCycles, maxYears } = getMediumPeCycles(mediumKey, config.nandClass);
-  const totalCardTbwGb = storageCapGb * peCycles;
-  const totalCardTbwTb = totalCardTbwGb / 1024;
-  const estimatedWearPct10Y =
-    totalCardTbwGb > 0 ? Number((((dailyWrittenGb * 365 * 10) / totalCardTbwGb) * 100).toFixed(2)) : 0;
+  // FAT32 on Windows CE rewrites directory entries, hence about 2x write amplification
+  const flash = estimateFlashLife({
+    medium: config.storageMedium || (storageCapGb <= 2 ? 'sd_2g' : 'sd_custom'),
+    nandClass: config.nandClass,
+    capacityGb: storageCapGb,
+    dailyWrittenGb: (dailyWrittenMb * 2) / 1024,
+    isPcRt: specs.isPcRt,
+    isOverflow: storageOccupancyPct > 100,
+  });
 
-  const isOverflow = storageOccupancyPct > 100;
-  const isPcRt = specs.isPcRt;
-  const hasZeroWrites = dailyWrittenGb <= 0 || recordsPerDay === 0;
+  const trafficStatus: ComfortResult['trafficStatus'] =
+    totalRatePerSec > specs.maxRateCrit
+      ? 'critical'
+      : totalRatePerSec > specs.maxRateWarn
+        ? 'warning'
+        : 'safe';
 
-  let flashLifeApplicable = true;
-  let flashLifeReason: 'overflow' | 'pc_rt' | 'zero_writes' | 'ok' = 'ok';
-
-  if (isPcRt) {
-    flashLifeApplicable = false;
-    flashLifeReason = 'pc_rt';
-  } else if (isOverflow) {
-    flashLifeApplicable = false;
-    flashLifeReason = 'overflow';
-  } else if (hasZeroWrites) {
-    flashLifeApplicable = false;
-    flashLifeReason = 'zero_writes';
-  }
-
-  const estimatedFlashLifeYears = flashLifeApplicable
-    ? Math.min(maxYears, totalCardTbwGb / (dailyWrittenGb * 365))
-    : maxYears;
-
-  // 7. Traffic Status
-  let trafficStatus: 'safe' | 'warning' | 'critical' = 'safe';
-  if (totalRatePerSec > specs.maxRateCrit) trafficStatus = 'critical';
-  else if (totalRatePerSec > specs.maxRateWarn) trafficStatus = 'warning';
-
-  // 8. ISA-18.2 Alarm Assessment (computed from ACTUAL calculated alarm logItems including alarmTags!)
-  let isa18AlarmAssessment: Isa18AlarmAssessment | undefined = undefined;
   const totalAlarmsPerDay = logItems
     .filter((i) => i.enabled && i.category === 'alarm')
     .reduce((acc, i) => acc + i.entriesPerDay, 0);
 
-  if (totalAlarmsPerDay > 0) {
-    const alarmsPerHour = Number((totalAlarmsPerDay / 24).toFixed(1));
-    let status: Isa18AlarmAssessment['status'] = 'acceptable';
-    let labelRu = 'Штатная нагрузка (<6 алармов/ч)';
-    let labelEn = 'Acceptable (<6 alarms/hr)';
-    let descRu = '< 6 алармов/час (< 150/сут). Оператор не перегружен.';
-    let descEn = '< 6 alarms/hour (< 150/day). Normal operator load.';
+  // 5. Messages
+  const issues = new IssueCollector(lang);
+  const ru = (n: number) => Math.round(n).toLocaleString('ru-RU');
+  const en = (n: number) => Math.round(n).toLocaleString('en-US');
 
-    if (alarmsPerHour > 30) {
-      status = 'overload';
-      labelRu = 'Лавина алармов (>30/ч)';
-      labelEn = 'Alarm Flood (>30/hr)';
-      descRu = '> 30 алармов/час (> 720/сут). Риск пропуска критических аварий.';
-      descEn = '> 30 alarms/hour (> 720/day). Severe operator overload.';
-    } else if (alarmsPerHour > 12) {
-      status = 'demanding';
-      labelRu = 'Высокая нагрузка (12-30/ч)';
-      labelEn = 'Demanding (12-30/hr)';
-      descRu = '12-30 алармов/час. Требуется рационализация сигналов.';
-      descEn = '12-30 alarms/hour. Alarm rationalization required.';
-    } else if (alarmsPerHour > 6) {
-      status = 'manageable';
-      labelRu = 'Умеренная нагрузка (6-12/ч)';
-      labelEn = 'Manageable (6-12/hr)';
-      descRu = '6-12 алармов/час. Приемлемо при нормальной работе.';
-      descEn = '6-12 alarms/hour. Manageable during normal operation.';
-    }
-
-    isa18AlarmAssessment = {
-      totalAlarmsPerDay,
-      alarmsPerHour,
-      status,
-      labelRu,
-      labelEn,
-      descRu,
-      descEn,
-    };
-  }
-
-  // 9. Warnings & Real Siemens System Limits
-  const warnings: string[] = [];
-
-  // Check raw recordsPerLog BEFORE clamping against real model limit (10k / 50k / 500k)
   logItems.forEach((item) => {
-    if (item.enabled && item.exceededRecordsLimit) {
-      warnings.push(
-        lang === 'ru'
-          ? `Архив "${item.name}": задано ${item.rawRecordsPerLog.toLocaleString('ru-RU')} записей, что превышает системный лимит ${specs.labelRu} (макс. ${specs.maxRecordsPerLog.toLocaleString('ru-RU')} записей на лог). Значение ограничено лимитом.`
-          : `Log "${item.name}": requested ${item.rawRecordsPerLog.toLocaleString('en-US')} records, exceeding ${specs.labelEn} limit (max ${specs.maxRecordsPerLog.toLocaleString('en-US')} entries/log). Clamped to limit.`
+    if (!item.enabled) return;
+
+    if (item.exceededRecordsLimit) {
+      issues.critical(
+        `Архив "${item.name}": задано ${ru(item.rawRecordsPerLog)} записей, лимит ${specs.labelRu}: ${ru(specs.maxRecordsPerLog)} на журнал. В расчёте взят лимит.`,
+        `Log "${item.name}": ${en(item.rawRecordsPerLog)} records requested, the ${specs.labelEn} limit is ${en(specs.maxRecordsPerLog)} per log. The limit is used.`
       );
     }
 
-    if (item.enabled && item.logMethod === 'circular' && item.entriesPerDay > 0 && item.actualRetentionDays < item.retentionDays * 0.99) {
-      const actualTextRu =
-        item.actualRetentionDays < 1
-          ? `${(item.actualRetentionDays * 24).toFixed(1)} ч`
-          : `${item.actualRetentionDays.toFixed(1)} дн`;
-      const actualTextEn =
-        item.actualRetentionDays < 1
-          ? `${(item.actualRetentionDays * 24).toFixed(1)} h`
-          : `${item.actualRetentionDays.toFixed(1)} d`;
-      warnings.push(
-        lang === 'ru'
-          ? `Кольцевой архив "${item.name}" перезапишется через ${actualTextRu} вместо запрошенных ${item.retentionDays} дн. Переключите режим на "Сегментированный" (Sequence).`
-          : `Circular log "${item.name}" will overwrite after ${actualTextEn} instead of requested ${item.retentionDays} d. Switch to Segmented circular log.`
+    if (item.retentionLimited) {
+      const minCycle = Math.ceil((item.retentionDays * 86400) / specs.maxRecordsPerLog);
+      const canSplit = item.category === 'data' && item.logsNeeded <= specs.maxLogs;
+      issues.critical(
+        `Архив "${item.name}": на ${item.retentionDays} дн нужно ${ru(item.requiredRecords)} записей, а лимит Siemens ${ru(specs.maxRecordsPerLog)} на весь журнал вместе с сегментами. Реально сохранится ${formatRetention(item.actualRetentionDays, 'ru')}. ${
+          canSplit
+            ? `Разделите теги на журналы (не меньше ${item.logsNeeded}) или увеличьте цикл.`
+            : `Увеличьте цикл: одному тегу в отдельном журнале нужно не меньше ${ru(minCycle)} с.`
+        }`,
+        `Log "${item.name}": ${item.retentionDays} d need ${en(item.requiredRecords)} records, but Siemens allows ${en(specs.maxRecordsPerLog)} per log including all segments. Only ${formatRetention(item.actualRetentionDays, 'en')} will be kept. ${
+          canSplit
+            ? `Split the tags into at least ${item.logsNeeded} logs or use a longer cycle.`
+            : `Use a longer cycle: a single tag in its own log needs at least ${en(minCycle)} s.`
+        }`
+      );
+    } else if (item.requiredRecords > item.capacityRecords) {
+      issues.warn(
+        `Кольцевой архив "${item.name}" перезапишется через ${formatRetention(item.actualRetentionDays, 'ru')} вместо ${item.retentionDays} дн. Увеличьте число записей или включите сегментированный режим.`,
+        `Circular log "${item.name}" will overwrite after ${formatRetention(item.actualRetentionDays, 'en')} instead of ${item.retentionDays} d. Increase the record count or use a segmented log.`
       );
     }
 
-    if (item.enabled && !specs.isPcRt && item.fileSizeMb > 4096) {
-      warnings.push(
-        lang === 'ru'
-          ? `Файл архива "${item.name}" (${(item.fileSizeMb / 1024).toFixed(2)} GB) превышает лимит одного файла FAT32 (4 GB).`
-          : `Archive file "${item.name}" (${(item.fileSizeMb / 1024).toFixed(2)} GB) exceeds the 4 GB FAT32 single-file limit.`
+    if ((item.tagCount || 0) > specs.maxTagsPerLog && item.category === 'data') {
+      issues.critical(
+        `Архив "${item.name}": ${ru(item.tagCount || 0)} тегов, лимит ${ru(specs.maxTagsPerLog)} тегов на журнал.`,
+        `Log "${item.name}": ${en(item.tagCount || 0)} tags, the limit is ${en(specs.maxTagsPerLog)} tags per log.`
+      );
+    }
+
+    if (!specs.isPcRt && item.fileSizeMb > 4096) {
+      issues.critical(
+        `Файл архива "${item.name}" (${(item.fileSizeMb / 1024).toFixed(2)} ГБ) превышает предел FAT32 4 ГБ.`,
+        `Archive file "${item.name}" (${(item.fileSizeMb / 1024).toFixed(2)} GB) exceeds the 4 GB FAT32 single-file limit.`
       );
     }
   });
 
   if (hasSubMinCycleTag) {
-    warnings.push(
-      lang === 'ru'
-        ? `Обнаружен тег с циклом ниже минимального для ${specs.labelRu} (${specs.minCycleSec} с).`
-        : `Found a tag faster than the minimum cycle for ${specs.labelEn} (${specs.minCycleSec}s).`
+    issues.critical(
+      `Есть тег с циклом меньше минимального для ${specs.labelRu} (${specs.minCycleSec} с).`,
+      `Found a tag faster than the minimum cycle for ${specs.labelEn} (${specs.minCycleSec} s).`
     );
   }
 
-  // Total segments across ALL logs combined (max 400 per Siemens TIA Portal spec)
   if (totalSegmentsAcrossAllLogs > specs.maxTotalSegments) {
-    warnings.push(
-      lang === 'ru'
-        ? `Превышен суммарный лимит сегментов для ${specs.labelRu}: ${totalSegmentsAcrossAllLogs} файлов по всем архивам (макс. ${specs.maxTotalSegments}). Увеличьте цикл архивации или сократите срок хранения.`
-        : `Exceeded total log segments across all logs for ${specs.labelEn}: ${totalSegmentsAcrossAllLogs} files (max ${specs.maxTotalSegments}). Increase logging cycle or reduce retention.`
+    issues.critical(
+      `Сегментов во всех архивах ${totalSegmentsAcrossAllLogs}, лимит ${specs.labelRu}: ${specs.maxTotalSegments}. Увеличьте число записей в сегменте.`,
+      `Segments across all logs: ${totalSegmentsAcrossAllLogs}, the ${specs.labelEn} limit is ${specs.maxTotalSegments}. Increase the records per segment.`
     );
   }
 
-  // Enabled logs count limit (10 KTP400, 50 Comfort, 100 RT Advanced)
   const enabledLogsCount = logItems.filter((l) => l.enabled).length;
   if (enabledLogsCount > specs.maxLogs) {
-    warnings.push(
-      lang === 'ru'
-        ? `Превышено число архивов для ${specs.labelRu}: ${enabledLogsCount} из макс. ${specs.maxLogs}.`
-        : `Exceeded maximum log count for ${specs.labelEn}: ${enabledLogsCount} of max ${specs.maxLogs}.`
+    issues.critical(
+      `Архивов ${enabledLogsCount}, лимит ${specs.labelRu}: ${specs.maxLogs}.`,
+      `Logs: ${enabledLogsCount}, the ${specs.labelEn} limit is ${specs.maxLogs}.`
     );
   }
 
   if (!specs.isPcRt && storageCapMb > 32768) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Ограничение Windows CE 6.0: панели SIMATIC Comfort поддерживают SDHC карты до 32 ГБ (FAT32). Карты SDXC > 32 ГБ не читаются.'
-        : 'Windows CE 6.0 limit: SIMATIC Comfort Panels support SDHC cards up to 32 GB (FAT32). SDXC > 32 GB is unsupported.'
+    issues.critical(
+      'Панели SIMATIC Comfort (Windows CE 6.0) читают карты SDHC до 32 ГБ с FAT32. Карты SDXC больше 32 ГБ не подходят.',
+      'SIMATIC Comfort Panels (Windows CE 6.0) read SDHC cards up to 32 GB with FAT32. SDXC cards above 32 GB do not work.'
     );
   }
 
-  if (!specs.isPcRt && totalRatePerSec > specs.maxRateCrit) {
-    warnings.push(
-      lang === 'ru'
-        ? `Высокая нагрузка для Windows CE (> ${specs.maxRateCrit} зап/с). Возможны подтормаживания экранов панели.`
-        : `High load for Windows CE (> ${specs.maxRateCrit} rec/s). Panel HMI screens may lag.`
+  if (trafficStatus === 'critical') {
+    issues.critical(
+      `Нагрузка ${totalRatePerSec.toFixed(0)} зап/с высока для ${specs.labelRu} (ориентир до ${specs.maxRateCrit}). Возможны задержки экранов.`,
+      `Load of ${totalRatePerSec.toFixed(0)} rec/s is high for ${specs.labelEn} (guideline ${specs.maxRateCrit}). Screens may lag.`
     );
   }
 
-  if (activeLogItems.some((l) => l.format === 'csv') && recordsPerDay > 0) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Формат CSV занимает примерно в 2 раза больше места, чем RDB, и сильнее изнашивает SD-карту. Для эксплуатации рекомендуется бинарный RDB.'
-        : 'CSV uses ~2x more storage than RDB and accelerates FAT32 SD wear. Binary RDB is recommended for production.'
+  if (activeLogItems.some((l) => l.format === 'csv')) {
+    issues.warn(
+      'CSV занимает примерно вдвое больше места, чем RDB, и сильнее изнашивает карту. Для эксплуатации лучше RDB.',
+      'CSV takes about twice the space of RDB and wears the card faster. RDB is recommended for production.'
     );
   }
 
-  if (totalStorageUsedMb > storageCapMb && recordsPerDay > 0) {
-    warnings.push(
-      lang === 'ru'
-        ? `Критично: суммарный объем архивов (${totalStorageUsedMb > 1024 ? `${totalStorageUsedGb.toFixed(2)} GB` : `${totalStorageUsedMb.toFixed(0)} MB`}) превышает емкость носителя (${storageCapGb.toFixed(1)} GB).`
-        : `Critical: total archives size (${totalStorageUsedMb > 1024 ? `${totalStorageUsedGb.toFixed(2)} GB` : `${totalStorageUsedMb.toFixed(0)} MB`}) exceeds storage capacity (${storageCapGb.toFixed(1)} GB).`
+  if (totalStorageUsedMb > storageCapMb) {
+    issues.critical(
+      `Архивы (${totalStorageUsedGb.toFixed(2)} ГБ) не помещаются на носитель (${storageCapGb.toFixed(1)} ГБ).`,
+      `The archives (${totalStorageUsedGb.toFixed(2)} GB) exceed the storage capacity (${storageCapGb.toFixed(1)} GB).`
     );
   } else if (storageOccupancyPct > 85) {
-    warnings.push(
-      lang === 'ru'
-        ? `Архивы займут ${storageOccupancyPct.toFixed(0)}% емкости карты памяти. Выберите носитель большего объема.`
-        : `Archives occupy ${storageOccupancyPct.toFixed(0)}% of card capacity. Choose a larger card.`
+    issues.warn(
+      `Архивы займут ${storageOccupancyPct.toFixed(0)}% карты. Выберите носитель большего объёма.`,
+      `The archives take ${storageOccupancyPct.toFixed(0)}% of the card. Choose a larger card.`
     );
   }
 
   if (totalTagsCount === 0 && recordsPerDay === 0) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Список тегов пуст. Добавьте теги, аварийные архивы или Audit Trail для расчета.'
-        : 'Tag list is empty. Add tags, alarm logs, or Audit Trail to calculate.'
+    issues.warn(
+      'Список тегов пуст. Добавьте теги, журнал тревог или Audit Trail.',
+      'The tag list is empty. Add tags, an alarm log, or the Audit Trail.'
     );
   }
 
@@ -646,29 +528,35 @@ export function calculateComfort(
     entriesPerSec: totalRatePerSec,
     recordsPerDay,
     totalRecordsForPeriod,
-    recommendedLogFiles,
-    fileSizeMb,
+    recommendedLogFiles: maxFilesLog?.recommendedLogFiles ?? 0,
+    fileSizeMb: maxFilesLog?.fileSizeMb ?? 0,
     totalArchiveSizeMb: totalStorageUsedMb,
     totalArchiveSizeGb: totalStorageUsedGb,
     storageOccupancyPct,
     trafficStatus,
-    network: calculateComfortNetwork(enabledDataTagsForNetwork),
-    warnings,
+    network: calculateComfortNetwork(networkTags),
+    warnings: issues.messages,
+    issues: issues.issues,
     logItems,
     totalStorageUsedMb,
     totalStorageUsedGb,
-    dailyWrittenGb,
-    estimatedFlashLifeYears,
-    flashLifeApplicable,
-    flashLifeReason,
-    totalCardTbwTb,
-    peCyclesUsed: peCycles,
-    ratedPeCycles: peCycles,
-    estimatedWearPct10Y,
+    dailyWrittenGb: flash.dailyWrittenGb,
+    estimatedFlashLifeYears: flash.estimatedFlashLifeYears,
+    flashLifeApplicable: flash.flashLifeApplicable,
+    flashLifeReason: flash.flashLifeReason,
+    totalCardTbwTb: flash.totalCardTbwTb,
+    peCyclesUsed: flash.peCycles,
+    ratedPeCycles: flash.peCycles,
+    estimatedWearPct10Y: flash.estimatedWearPct10Y,
     deviceModel: specs.model,
     modelMaxRecordsPerLog: specs.maxRecordsPerLog,
     totalSegmentsAcrossAllLogs,
     maxAllowedTotalSegments: specs.maxTotalSegments,
-    isa18AlarmAssessment,
+    maxAllowedLogs: specs.maxLogs,
+    minActualRetentionDays,
+    retentionLimited,
+    maxRateWarn: specs.maxRateWarn,
+    maxRateCrit: specs.maxRateCrit,
+    isa18AlarmAssessment: totalAlarmsPerDay > 0 ? assessIsa18(totalAlarmsPerDay) : undefined,
   };
 }

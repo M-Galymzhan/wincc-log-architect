@@ -1,103 +1,112 @@
-const CACHE_NAME = 'wincc-log-architect-v3-1-0';
+/*
+ * Offline support. The version comes from the registration URL (/sw.js?v=...),
+ * so every release gets its own cache and the previous one is removed.
+ */
+const VERSION = new URL(self.location.href).searchParams.get('v') || 'dev';
+const CACHE_PREFIX = 'wincc-log-architect-';
+const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 
-const APP_SHELL_URLS = [
-  '/ru',
-  '/en',
-  '/ru/unified',
-  '/en/unified',
-  '/ru/comfort',
-  '/ru/professional',
-  '/ru/master-tags',
+const PAGES = ['ru', 'en'].flatMap((lang) =>
+  ['', '/unified', '/comfort', '/professional', '/master-tags'].map((path) => `/${lang}${path}`)
+);
+const FILES = [
   '/manifest.webmanifest',
+  '/favicon.ico',
   '/favicon.svg',
   '/icon-192.png',
   '/icon-512.png',
+  '/apple-touch-icon.png',
 ];
+const STATIC_PATH = '/_next/static/';
+/** Query strings (such as a deployment ID) and headers never select another version of a file. */
+const MATCH = { ignoreSearch: true, ignoreVary: true };
+
+/** Stores the files that the cache does not have yet. A failed download does not stop the others. */
+async function addMissing(cache, urls) {
+  await Promise.allSettled(
+    urls.map(async (url) => {
+      if (await cache.match(url, MATCH)) return;
+      const response = await fetch(url, { cache: 'no-cache' });
+      if (response.ok && !response.redirected) await cache.put(url, response);
+    })
+  );
+}
+
+/** Pages, icons and every script, style and font of the build (the list is made by `next build`). */
+async function completeCache() {
+  const cache = await caches.open(CACHE_NAME);
+  await addMissing(cache, [...PAGES, ...FILES]);
+  const response = await fetch('/precache.json', { cache: 'no-cache' });
+  if (response.ok) await addMissing(cache, await response.json());
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.allSettled(
-        APP_SHELL_URLS.map((url) =>
-          fetch(url, { cache: 'reload' })
-            .then((res) => {
-              if (res && res.ok) return cache.put(url, res);
-            })
-            .catch(() => {})
-        )
-      )
-    ).then(() => self.skipWaiting())
+    completeCache()
+      .catch(() => {
+        // The network was lost half way: the page asks to complete the cache on the next visit
+      })
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((cacheNames) =>
-        Promise.all(
-          cacheNames.map((cacheName) => {
-            if (cacheName !== CACHE_NAME) {
-              return caches.delete(cacheName);
-            }
-            return Promise.resolve();
-          })
-        )
-      )
-      .then(() => self.clients.claim())
+    (async () => {
+      const names = await caches.keys();
+      await Promise.all(
+        names
+          .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
+          .map((name) => caches.delete(name))
+      );
+      await self.clients.claim();
+    })()
   );
 });
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'COMPLETE_CACHE') event.waitUntil(completeCache().catch(() => {}));
+});
+
+async function cacheFirst(request) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request, MATCH);
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (response.ok) await cache.put(request, response.clone());
+  return response;
+}
+
+async function networkFirstPage(request, pathname) {
+  const cache = await caches.open(CACHE_NAME);
+  try {
+    const response = await fetch(request);
+    if (response.ok && !response.redirected && PAGES.includes(pathname)) {
+      await cache.put(pathname, response.clone());
+    }
+    return response;
+  } catch {
+    const page = pathname.replace(/\/+$/, '') || '/ru';
+    const home = page === '/en' || page.startsWith('/en/') ? '/en' : '/ru';
+    return (
+      (await cache.match(page, MATCH)) ||
+      (await cache.match(home, MATCH)) ||
+      new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } })
+    );
+  }
+}
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
-
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Cache-first for immutable Next.js static chunks, CSS, fonts, and icons
-  if (
-    url.pathname.startsWith('/_next/static/') ||
-    url.pathname.startsWith('/icon-') ||
-    url.pathname.endsWith('.svg') ||
-    url.pathname.endsWith('.ico') ||
-    url.pathname.endsWith('.png') ||
-    url.pathname === '/manifest.webmanifest'
-  ) {
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached;
-        return fetch(request).then((networkResponse) => {
-          if (networkResponse && networkResponse.ok) {
-            const copy = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return networkResponse;
-        });
-      })
-    );
-    return;
+  if (request.mode === 'navigate') {
+    event.respondWith(networkFirstPage(request, url.pathname));
+  } else if (url.pathname.startsWith(STATIC_PATH) || FILES.includes(url.pathname)) {
+    event.respondWith(cacheFirst(request));
   }
-
-  // Network-first with runtime cache backfill for HTML pages and RSC payloads
-  event.respondWith(
-    fetch(request)
-      .then((networkResponse) => {
-        if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
-          const copy = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return networkResponse;
-      })
-      .catch(() =>
-        caches.match(request).then((cached) => {
-          if (cached) return cached;
-          if (request.mode === 'navigate') {
-            const fallback = url.pathname.startsWith('/en') ? '/en/unified' : '/ru/unified';
-            return caches.match(fallback).then((fb) => fb || caches.match('/ru') || new Response('Offline', { status: 503 }));
-          }
-          return new Response('', { status: 503 });
-        })
-      )
-  );
+  // Router data requests (RSC) go to the network. Without it Next.js falls back to a page load,
+  // which is answered from the cache above.
 });

@@ -15,7 +15,7 @@ function makeBaseConfig(overrides: Partial<UnifiedConfig> = {}): UnifiedConfig {
     storageBackend: 'sqlite',
     retentionDays: 30,
     segmentHours: 24,
-    perEntryBytes: 50,
+    perEntryBytes: 80,
     headroomPct: 30,
     includeAlarms: false,
     alarmsPerDay: 0,
@@ -28,14 +28,16 @@ function makeBaseConfig(overrides: Partial<UnifiedConfig> = {}): UnifiedConfig {
 }
 
 describe('WinCC Unified Engine (SQLite WAL & PC RT MS SQL)', () => {
-  it('calculates data type byte footprints scaled by baseBytes', () => {
-    expect(getDataTypeBytes('Bool', 50)).toBe(38);
-    expect(getDataTypeBytes('Int', 50)).toBe(42);
-    expect(getDataTypeBytes('Real', 50)).toBe(50);
-    expect(getDataTypeBytes('DInt', 50)).toBe(50);
-    expect(getDataTypeBytes('LReal', 50)).toBe(58);
-    expect(getDataTypeBytes('String', 50)).toBe(85);
-    expect(getDataTypeBytes('Real', 100)).toBe(100);
+  it('uses the entry sizes published by Siemens: 80 B, 106 B for 64-bit and 586 B for text', () => {
+    expect(getDataTypeBytes('Bool')).toBe(80);
+    expect(getDataTypeBytes('Real')).toBe(80);
+    expect(getDataTypeBytes('LReal')).toBe(80);
+    expect(getDataTypeBytes('LReal', 80, { DataType: 'LInt' })).toBe(106);
+    expect(getDataTypeBytes('LReal', 80, { DataType: 'LReal', 'HMI DataType': 'DateTime' })).toBe(106);
+    expect(getDataTypeBytes('String')).toBe(586);
+    // A custom entry size scales every class
+    expect(getDataTypeBytes('Real', 160)).toBe(160);
+    expect(getDataTypeBytes('String', 160)).toBe(1172);
   });
 
   it('aligns SQLite WAL segments to discrete 4 MB multiples without artificial 200 MB per-log inflation', () => {
@@ -48,9 +50,9 @@ describe('WinCC Unified Engine (SQLite WAL & PC RT MS SQL)', () => {
     expect(res.sqliteSegmentMb % 4).toBe(0);
     expect(res.sqliteSegmentMb).toBeGreaterThanOrEqual(4);
     expect(res.totalSegments).toBe(30);
-    // 10 * 50 * 86400 * 1.3 / 1024^2 = ~53.56 MB -> ceil4 = 56 MB * 30 = 1680 MB
-    expect(res.sqliteSegmentMb).toBe(56);
-    expect(res.totalStorageUsedMb).toBe(1680);
+    // 10 * 80 * 86400 * 1.3 / 1024^2 = 85.69 MB + 0.5 MB overhead -> 88 MB * 30 = 2640 MB
+    expect(res.sqliteSegmentMb).toBe(88);
+    expect(res.totalStorageUsedMb).toBe(2640);
     expect(res.rule3SegmentsValid).toBe(true);
   });
 
@@ -115,17 +117,17 @@ describe('WinCC Unified Engine (SQLite WAL & PC RT MS SQL)', () => {
       alarmLogs: [{ id: 'al', name: 'Alarms_log', entriesPerDay: 5, enabled: true }],
     });
     const res = calculateUnified([], cfg, 'en');
-    // 5 alarms * 180 B * 1.3 * 1.5 / 1024^3 is tiny (~1.6e-6 GB/day), NOT 4 MB * 24 * 1.5 = 144 MB/day!
+    // 5 alarms * 360 B * 1.3 * 1.5 is tiny, NOT 4 MB * 24 * 1.5 = 144 MB/day!
     expect(res.dailyWrittenGb).toBeLessThan(0.001);
     expect(res.estimatedFlashLifeYears).toBe(30);
-    expect(res.ratedPeCycles).toBe(60000);
+    expect(res.ratedPeCycles).toBe(20000);
   });
 
   it('supports WinCC Unified PC Runtime MS SQL Server backend with per-segment Express 10 GB validation', () => {
     const heavyTags: UnifiedTag[] = [
       { id: '1', description: 'Fast', mode: 'cyclic', cycleSec: 0.5, entriesPerSec: 2, count: 600, dataType: 'Real' },
     ];
-    // 1200 rec/s exceeds SQLite 500 rec/s critical cap, but is SAFE in MS SQL Server (cap 5000)
+    // 1200 rec/s exceeds SQLite 500 rec/s critical cap, but is safe in MS SQL Server (cap 30,000)
     const sqliteRes = calculateUnified(
       heavyTags,
       makeBaseConfig({ deviceType: 'pc_rt', deviceModel: 'pc_rt', storageBackend: 'sqlite', storageSizeGb: 512 }),
@@ -171,16 +173,91 @@ describe('WinCC Unified Engine (SQLite WAL & PC RT MS SQL)', () => {
     expect(res.warnings.some((w) => w.includes('no SD card slot'))).toBe(true);
   });
 
-  it('resolves P/E cycles correctly for all media including legacy sd_4g and custom sd_custom/sd_custom_x51', () => {
-    expect(getMediumPeCycles('sd_32g_indoor').peCycles).toBe(60000);
-    expect(getMediumPeCycles('sd_32g_outdoor').peCycles).toBe(60000);
-    expect(getMediumPeCycles('sd_2g').peCycles).toBe(60000);
-    expect(getMediumPeCycles('sd_4g').peCycles).toBe(60000);
+  it('takes endurance from the 2 GB card data sheet and from the chosen NAND class otherwise', () => {
+    expect(getMediumPeCycles('sd_2g').peCycles).toBe(100000);
+    expect(getMediumPeCycles('sd_2g', 'qlc').peCycles).toBe(100000);
+    expect(getMediumPeCycles('sd_32g_indoor').peCycles).toBe(20000);
+    // The class selector used to be ignored for Siemens media
+    expect(getMediumPeCycles('sd_32g_indoor', 'mlc').peCycles).toBe(3000);
     expect(getMediumPeCycles('usb_16g').peCycles).toBe(3000);
     expect(getMediumPeCycles('sd_custom', 'pslc').peCycles).toBe(20000);
     expect(getMediumPeCycles('sd_custom_x51', 'mlc').peCycles).toBe(3000);
     expect(getMediumPeCycles('usb_custom', 'qlc').peCycles).toBe(300);
     expect(getMediumPeCycles('ssd_custom').peCycles).toBe(1500);
+  });
+
+  it('keeps tags and alarms of a deleted log in the result by moving them to the first log', () => {
+    const tags: UnifiedTag[] = [
+      { id: '1', description: 'A', mode: 'cyclic', cycleSec: 1, entriesPerSec: 1, count: 3, dataType: 'Real', dataLogId: 'gone' },
+    ];
+    const res = calculateUnified(
+      tags,
+      makeBaseConfig({
+        dataLogs: [
+          { id: 'd1', name: 'Log1', enabled: true },
+          { id: 'd2', name: 'Log2', enabled: true },
+        ],
+        includeAlarms: true,
+        alarmLogs: [{ id: 'a1', name: 'Alarms', entriesPerDay: 10, enabled: true }],
+        alarmTags: [
+          { id: 't', name: 'Trip', alarmClass: 'Alarm', triggerType: 'digital', eventsPerDay: 5, count: 2, alarmLogId: 'gone' },
+        ],
+      }),
+      'en'
+    );
+    expect(res.totalTags).toBe(3);
+    expect(res.logItems[0].tagCount).toBe(3);
+    expect(res.logItems.find((i) => i.category === 'alarm')?.entriesPerDay).toBe(20);
+  });
+
+  it('limits entries per log only for TIA Portal V17 and older', () => {
+    const tags: UnifiedTag[] = [
+      { id: '1', description: 'A', mode: 'cyclic', cycleSec: 1, entriesPerSec: 1, count: 1, dataType: 'Real' },
+    ];
+    const v17 = calculateUnified(tags, makeBaseConfig({ tiaVersion: 'v17_or_older' }), 'en');
+    expect(v17.logItems[0].logLimitExceeded).toBe(true);
+    expect(v17.issues.some((i) => i.severity === 'critical' && i.message.includes('500,000'))).toBe(true);
+    const v18 = calculateUnified(tags, makeBaseConfig({ tiaVersion: 'v18_or_newer' }), 'en');
+    expect(v18.logItems[0].logLimitExceeded).toBe(false);
+    expect(v18.issues.some((i) => i.severity === 'critical')).toBe(false);
+  });
+
+  it('does not apply the Comfort limit of 400 segments and warns above 1000 segments of all logs', () => {
+    const tags: UnifiedTag[] = [
+      { id: '1', description: 'A', mode: 'cyclic', cycleSec: 10, entriesPerSec: 0.1, count: 1, dataType: 'Real' },
+    ];
+    const ok = calculateUnified(tags, makeBaseConfig({ retentionDays: 500, segmentHours: 24, storageSizeGb: 512 }), 'en');
+    expect(ok.totalSegmentsAllLogs).toBe(500);
+    expect(ok.warnings.some((w) => /segments/i.test(w))).toBe(false);
+    const many = calculateUnified(tags, makeBaseConfig({ retentionDays: 100, segmentHours: 1, storageSizeGb: 512 }), 'en');
+    expect(many.totalSegmentsAllLogs).toBe(2400);
+    expect(many.issues.some((i) => i.severity === 'warning' && i.message.includes('1,000'))).toBe(true);
+  });
+
+  it('flags a log larger than 50 MB on Unified Basic', () => {
+    const res = calculateUnified(
+      [{ id: '1', description: 'A', mode: 'cyclic', cycleSec: 1, entriesPerSec: 1, count: 20, dataType: 'Real' }],
+      makeBaseConfig({ deviceModel: 'ubp_mtp700', storageMedium: 'usb_16g', storageSizeGb: 16 }),
+      'en'
+    );
+    expect(res.logItems[0].logLimitExceeded).toBe(true);
+    expect(res.issues.some((i) => i.severity === 'critical' && i.message.includes('50 MB'))).toBe(true);
+  });
+
+  it('checks the database limit of the chosen SQL Server edition', () => {
+    const tags: UnifiedTag[] = [
+      { id: '1', description: 'F', mode: 'cyclic', cycleSec: 0.5, entriesPerSec: 2, count: 100, dataType: 'Real' },
+    ];
+    const cfg = makeBaseConfig({
+      deviceType: 'pc_rt',
+      deviceModel: 'pc_rt',
+      storageBackend: 'mssql',
+      segmentHours: 240,
+      storageMedium: 'ssd_custom',
+      storageSizeGb: 1000,
+    });
+    expect(calculateUnified(tags, { ...cfg, sqlEdition: 'express' }, 'en').sqlExpressLimitExceeded).toBe(true);
+    expect(calculateUnified(tags, { ...cfg, sqlEdition: 'express_2025' }, 'en').sqlExpressLimitExceeded).toBe(false);
   });
 
   it('does NOT emit false exFAT error on USB X61 and warns on SD Slot X51 > 32 GB', () => {
@@ -231,5 +308,17 @@ describe('WinCC Unified Engine (SQLite WAL & PC RT MS SQL)', () => {
     expect(res.warnings.some((w) => w.includes('clamped'))).toBe(true);
     expect(res.isa18AlarmAssessment?.status).toBe('overload');
     expect(res.isa18AlarmAssessment?.alarmsPerHour).toBe(40);
+  });
+
+  it('treats the tag count of PC Runtime as a guideline and the one of a panel as a limit', () => {
+    const tags: UnifiedTag[] = [
+      { id: '1', description: 'Slow', mode: 'cyclic', cycleSec: 3600, entriesPerSec: 1 / 3600, count: 6000, dataType: 'Real' },
+    ];
+    const issueAboutTags = (config: UnifiedConfig) =>
+      calculateUnified(tags, config, 'en').issues.find((i) => i.message.startsWith('Logging tags'));
+    expect(
+      issueAboutTags(makeBaseConfig({ deviceType: 'pc_rt', deviceModel: 'pc_rt', storageSizeGb: 512 }))?.severity
+    ).toBe('warning');
+    expect(issueAboutTags(makeBaseConfig())?.severity).toBe('critical');
   });
 });

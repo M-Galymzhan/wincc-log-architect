@@ -5,26 +5,30 @@ import { Language } from '../../lib/types';
 
 interface SqlCapGaugeProps {
   maxSegmentMdfGb: number;
-  isExpress: boolean;
+  /** Database size limit of the SQL Server edition, Infinity when there is none. */
+  limitGb: number;
   totalAttachedSegments: number;
-  maxAttachedSegments?: number;
+  maxAttachedSegments: number;
   lang: Language;
 }
 
 /**
- * Native SVG gauge comparing largest .mdf segment against SQL Server Express 10 GB limit
- * and attached segment count against Siemens recommended 200-segment ceiling.
+ * Native SVG gauge comparing the largest .mdf segment with the limit of SQL Server Express
+ * and the number of attached segments with the recommended maximum.
  */
 export const SqlCapGauge: React.FC<SqlCapGaugeProps> = React.memo(
   ({
     maxSegmentMdfGb,
-    isExpress,
+    limitGb,
     totalAttachedSegments,
-    maxAttachedSegments = 200,
+    maxAttachedSegments,
     lang,
   }) => {
-    const expressPct = Math.min(100, (maxSegmentMdfGb / 10) * 100);
-    const expressOver = isExpress && maxSegmentMdfGb > 10;
+    const isExpress = Number.isFinite(limitGb);
+    const expressPct = isExpress ? Math.min(100, (maxSegmentMdfGb / limitGb) * 100) : 0;
+    const expressOver = maxSegmentMdfGb > limitGb;
+    const expressNear = maxSegmentMdfGb > limitGb * 0.85;
+    const segNear = totalAttachedSegments > maxAttachedSegments * 0.75;
     const segPct = Math.min(100, (totalAttachedSegments / maxAttachedSegments) * 100);
     const segOver = totalAttachedSegments > maxAttachedSegments;
 
@@ -34,32 +38,33 @@ export const SqlCapGauge: React.FC<SqlCapGaugeProps> = React.memo(
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between text-xs">
               <span className="font-medium text-slate-700 dark:text-slate-300">
-                {lang === 'ru' ? 'Макс. сегмент .mdf (лимит Express 10 GB)' : 'Max .mdf segment (Express 10 GB cap)'}
+                {lang === 'ru' ? 'Самый большой сегмент .mdf (предел Express)' : 'Largest .mdf segment (Express limit)'}
               </span>
               <span
                 className={`font-mono num-tabular font-semibold ${
                   expressOver
                     ? 'text-red-700 dark:text-red-400'
-                    : maxSegmentMdfGb > 8.5
+                    : expressNear
                     ? 'text-amber-700 dark:text-amber-400'
                     : 'text-emerald-700 dark:text-emerald-400'
                 }`}
               >
-                {maxSegmentMdfGb.toFixed(2)} / 10 GB
+                {maxSegmentMdfGb.toFixed(2)} / {limitGb} GB
               </span>
             </div>
             <svg
               viewBox="0 0 320 10"
+              preserveAspectRatio="none"
               className="w-full h-2.5 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-800"
               role="img"
-              aria-label={`Max MDF segment ${maxSegmentMdfGb.toFixed(2)} of 10 GB`}
+              aria-label={`Max MDF segment ${maxSegmentMdfGb.toFixed(2)} of ${limitGb} GB`}
             >
               <rect
                 x={0}
                 y={0}
                 width={(expressPct / 100) * 320}
                 height={10}
-                fill={expressOver ? '#DC2626' : maxSegmentMdfGb > 8.5 ? '#D97706' : '#008896'}
+                fill={expressOver ? '#DC2626' : expressNear ? '#D97706' : '#008896'}
               />
             </svg>
           </div>
@@ -74,7 +79,7 @@ export const SqlCapGauge: React.FC<SqlCapGaugeProps> = React.memo(
               className={`font-mono num-tabular font-semibold ${
                 segOver
                   ? 'text-red-700 dark:text-red-400'
-                  : totalAttachedSegments > 150
+                  : segNear
                   ? 'text-amber-700 dark:text-amber-400'
                   : 'text-slate-900 dark:text-slate-100'
               }`}
@@ -84,6 +89,7 @@ export const SqlCapGauge: React.FC<SqlCapGaugeProps> = React.memo(
           </div>
           <svg
             viewBox="0 0 320 10"
+              preserveAspectRatio="none"
             className="w-full h-2.5 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-800"
             role="img"
             aria-label={`Attached SQL segments ${totalAttachedSegments} of ${maxAttachedSegments}`}
@@ -93,7 +99,7 @@ export const SqlCapGauge: React.FC<SqlCapGaugeProps> = React.memo(
               y={0}
               width={(segPct / 100) * 320}
               height={10}
-              fill={segOver ? '#DC2626' : totalAttachedSegments > 150 ? '#D97706' : '#0284C7'}
+              fill={segOver ? '#DC2626' : segNear ? '#D97706' : '#0284C7'}
             />
           </svg>
         </div>

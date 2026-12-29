@@ -5,7 +5,6 @@ import {
   generateTiaPortalXlsx,
   generateTiaPortalAlarmXlsx,
   generateTiaPortalCsv,
-  formatTiaCycle,
   sanitizeName,
   escapeCsvCell,
   TIA_HMI_TAGS_HEADERS,
@@ -21,6 +20,7 @@ import {
   convertToProfessionalTags,
   convertToMasterTags,
 } from '../../src/lib/tagImporter';
+import { standardAcquisitionCycle } from '../../src/lib/tiaSchema';
 import { getSiemensArticle, normalizeStorageMedium } from '../../src/lib/calculator/mlfbCatalog';
 import { INDUSTRY_PRESETS, getPresetUnifiedTags, getPresetMasterTags } from '../../src/lib/presets';
 import { translations } from '../../src/lib/i18n';
@@ -46,12 +46,22 @@ describe('MLFB Catalog, TIA Exporter, Tag Importer & Presets', () => {
     expect(parseCycleString('1 Tag')).toBe(86400);
     expect(parseCycleString('2 дн')).toBe(172800);
     expect(parseCycleString('5 с')).toBe(5);
+    // Units followed by other text and composite cycles
+    expect(parseCycleString('500 мс (быстро)')).toBe(0.5);
+    expect(parseCycleString('1 мин 30 с')).toBe(90);
+    expect(parseCycleString('1h 30min')).toBe(5400);
+    expect(parseCycleString('T1min')).toBe(60);
+    expect(parseCycleString('1 s (max 10 s)')).toBe(1);
+    expect(parseCycleString('')).toBe(1);
   });
 
   it('maps 64-bit PLC types (LInt, ULInt, LWord, DTL) and modes (On demand / On change) accurately', () => {
     expect(parseDataTypeString('LInt')).toBe('LReal');
     expect(parseDataTypeString('LWord')).toBe('LReal');
     expect(parseDataTypeString('DTL')).toBe('LReal');
+    expect(parseDataTypeString('DateTime')).toBe('LReal');
+    expect(parseDataTypeString('UDInt')).toBe('DInt');
+    expect(parseDataTypeString('Word')).toBe('Int');
     expect(parseDataTypeString('Time')).toBe('DInt');
     expect(parseDataTypeString('WString')).toBe('String');
     expect(parseModeString('On demand')).toBe('ondemand');
@@ -69,12 +79,16 @@ describe('MLFB Catalog, TIA Exporter, Tag Importer & Presets', () => {
     expect(escapeCsvCell('=CMD()')).toBe("'=CMD()");
     expect(escapeCsvCell('+1+1')).toBe("'+1+1");
     expect(escapeCsvCell('a;b')).toBe('"a;b"');
+    // Negative limits are numbers, not formulas
+    expect(escapeCsvCell(-40)).toBe('-40');
   });
 
   it('transliterates Cyrillic to strict ASCII and deduplicates colliding tag names in XLSX exports', async () => {
     expect(sanitizeName('Давление_1')).toBe('Davlenie_1');
-    expect(formatTiaCycle(1.5, 'unified')).toBe('T1500ms');
-    expect(formatTiaCycle(2, 'comfort')).toBe('2 s');
+    // Only cycles that exist in every TIA project, never slower than the logging cycle
+    expect(standardAcquisitionCycle(1.5, 'unified')).toBe('T1s');
+    expect(standardAcquisitionCycle(45, 'unified')).toBe('T10s');
+    expect(standardAcquisitionCycle(2, 'comfort')).toBe('2 s');
 
     const bytes = await generateTiaPortalXlsx(
       'unified',

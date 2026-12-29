@@ -9,6 +9,7 @@ import {
   getSiemensArticle,
   normalizeStorageMedium,
 } from '../../lib/calculator/mlfbCatalog';
+import { hasDatasheetEndurance } from '../../lib/calculator/flashEndurance';
 import { getStorageMountPath } from '../../lib/calculator/sizingHelpers';
 import { NumericInput } from '../ui/NumericInput';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
@@ -22,7 +23,8 @@ interface StorageMediumSectionProps {
   storageMedium: StorageMediumKey;
   storageSizeGb: number;
   nandClass: NandClass;
-  onChangeMedium: (medium: StorageMediumKey, defaultSizeGb?: number, defaultNand?: NandClass) => void;
+  /** The NAND class returns to the default of the new medium. */
+  onChangeMedium: (medium: StorageMediumKey, defaultSizeGb?: number) => void;
   onChangeSizeGb: (gb: number) => void;
   onChangeNandClass: (nand: NandClass) => void;
 }
@@ -75,16 +77,7 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
         : [8, 16, 32, 64, 128];
 
     const handleSelectMedium = (key: StorageMediumKey) => {
-      const item = SIEMENS_STORAGE_CATALOG[key];
-      const suggestedNand: NandClass =
-        key === 'sd_2g'
-          ? 'slc'
-          : key === 'sd_32g_indoor' || key === 'sd_32g_outdoor' || key === 'usb_16g'
-            ? 'pslc'
-            : key === 'ssd_custom'
-              ? 'tlc'
-              : 'mlc';
-      onChangeMedium(key, item?.capacityGb, suggestedNand);
+      onChangeMedium(key, SIEMENS_STORAGE_CATALOG[key]?.capacityGb);
     };
 
     return (
@@ -180,7 +173,15 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
           </div>
         )}
 
-        {!isPcRt && (
+        {!isPcRt && hasDatasheetEndurance(normalized) && (
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            {lang === 'ru'
+              ? 'Ресурс взят из паспорта карты: более 100 000 циклов на ячейку.'
+              : 'Endurance comes from the card data sheet: over 100,000 cycles per cell.'}
+          </p>
+        )}
+
+        {!isPcRt && !hasDatasheetEndurance(normalized) && (
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
               {lang === 'ru' ? 'Класс памяти NAND (ресурс циклов перезаписи)' : 'NAND Flash Class (P/E endurance)'}
@@ -211,6 +212,15 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
                 );
               })}
             </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              {currentArticle.verifiedSiemensMlfb
+                ? lang === 'ru'
+                  ? 'Siemens не публикует ресурс этого носителя. Срок службы ниже считается по выбранному классу и остаётся оценкой.'
+                  : 'Siemens does not publish the endurance of this medium. The lifespan follows the selected class and is an estimate.'
+                : lang === 'ru'
+                  ? 'Класс памяти и число циклов смотрите в паспорте накопителя.'
+                  : 'See the data sheet of the drive for its memory class and cycle count.'}
+            </p>
           </div>
         )}
 

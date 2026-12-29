@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { ActiveTab, Language, Theme } from '../lib/types';
+import { APP_VERSION } from '../lib/version';
 import { translations } from '../lib/i18n';
 import {
   Sun,
@@ -119,12 +120,12 @@ export const Header: React.FC<HeaderProps> = React.memo(
                 rel="noopener noreferrer"
                 title={
                   lang === 'ru'
-                    ? 'Версия v3.1.0 на GitHub'
-                    : 'Release v3.1.0 on GitHub'
+                    ? `Версия v${APP_VERSION} на GitHub`
+                    : `Release v${APP_VERSION} on GitHub`
                 }
                 className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] border border-[#00646E]/25 dark:border-[#22C4D6]/30 shrink-0"
               >
-                v3.1.0
+                v{APP_VERSION}
               </a>
             </div>
 

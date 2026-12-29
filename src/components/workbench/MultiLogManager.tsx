@@ -7,7 +7,6 @@ import {
   CalculatedLogItem,
   ComfortAlarmLogConfig,
   ComfortDataLogConfig,
-  ComfortLogFormat,
   Language,
   UnifiedAlarmLogConfig,
   UnifiedDataLogConfig,
@@ -17,6 +16,7 @@ import {
   formatCompactSize,
   isValidTiaAsciiName,
 } from '../../lib/calculator/sizingHelpers';
+import { formatRetention } from '../../lib/calculator/common';
 import { NumericInput } from '../ui/NumericInput';
 import { SegmentDurationInput } from '../ui/SegmentDurationInput';
 
@@ -239,7 +239,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
                     {calc && log.enabled ? (
                       <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
                         <span className="px-1.5 py-0.5 rounded bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] font-semibold">
-                          Max seg: {calc.sqliteSegmentMb} MB
+                          Max seg: {formatCompactSize(calc.sqliteSegmentMb)}
                         </span>
                         <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
                           Max log: {formatCompactSize(calc.totalLogMb)}
@@ -406,7 +406,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
                       {calc && log.enabled ? (
                         <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-semibold">
-                            Max seg: {calc.sqliteSegmentMb} MB
+                            Max seg: {formatCompactSize(calc.sqliteSegmentMb)}
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
                             Max log: {formatCompactSize(calc.totalLogMb)}
@@ -462,7 +462,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
             </label>
             {includeAudit && calcById.get('audit_trail') && (
               <div className="pl-6 text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
-                Max seg: {calcById.get('audit_trail')!.sqliteSegmentMb} MB · Max log:{' '}
+                Max seg: {formatCompactSize(calcById.get('audit_trail')!.sqliteSegmentMb)} · Max log:{' '}
                 {formatCompactSize(calcById.get('audit_trail')!.totalLogMb)}
               </div>
             )}
@@ -496,7 +496,8 @@ interface ComfortLogManagerProps {
   alarmTagSummaryByLog?: Record<string, { tagCount: number; eventsPerDay: number }>;
   defaultRetentionDays: number;
   defaultRecordsPerLog: number;
-  defaultFormat: ComfortLogFormat;
+  /** Records per segment for a new alarm log. */
+  defaultAlarmRecords: number;
   defaultMethod: 'circular' | 'segmented';
   maxModelRecords: number;
   includeAudit: boolean;
@@ -516,7 +517,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
     alarmTagSummaryByLog = {},
     defaultRetentionDays,
     defaultRecordsPerLog,
-    defaultFormat,
+    defaultAlarmRecords,
     defaultMethod,
     maxModelRecords,
     includeAudit,
@@ -538,7 +539,6 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
           id: createId('cdl'),
           name: `Data_log_${dataLogs.length + 1}`,
           recordsPerLog: defaultRecordsPerLog,
-          format: defaultFormat,
           enabled: true,
         },
       ]);
@@ -551,8 +551,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
           id: createId('cal'),
           name: `Alarm_log_${alarmLogs.length + 1}`,
           entriesPerDay: 100,
-          recordsPerLog: Math.min(10000, maxModelRecords),
-          format: defaultFormat,
+          recordsPerLog: defaultAlarmRecords,
           enabled: true,
         },
       ]);
@@ -656,7 +655,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
 
                     <NumericInput
                       compact
-                      label={lang === 'ru' ? 'Зап./файл' : 'Recs/file'}
+                      label={lang === 'ru' ? 'Зап./сегм.' : 'Recs/segment'}
                       value={log.recordsPerLog}
                       min={100}
                       max={maxModelRecords}
@@ -717,7 +716,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
                             )
                           )
                         }
-                        className="w-full min-h-[34px] px-2 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
+                        className="w-full h-9 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
                       >
                         <option value="segmented">{lang === 'ru' ? 'Сегмент.' : 'Segmented'}</option>
                         <option value="circular">{lang === 'ru' ? 'Кольц.' : 'Circular'}</option>
@@ -739,14 +738,19 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
                     {calc && log.enabled ? (
                       <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
                         <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-semibold">
-                          {calc.recommendedLogFiles} {lang === 'ru' ? 'файл.' : 'files'}
+                          {calc.recommendedLogFiles} {lang === 'ru' ? 'сегм.' : 'segs'}
                         </span>
                         <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
                           {formatCompactSize(calc.totalLogMb)}
                         </span>
-                        <span className="text-slate-600 dark:text-slate-400">
-                          {calc.fileSizeMb.toFixed(1)} MB/{lang === 'ru' ? 'файл' : 'file'} ·{' '}
-                          {calc.actualRetentionDays.toFixed(1)} {lang === 'ru' ? 'дн' : 'd'}
+                        <span
+                          className={
+                            calc.retentionLimited
+                              ? 'font-semibold text-red-700 dark:text-red-400'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }
+                        >
+                          {lang === 'ru' ? 'хранится' : 'keeps'} {formatRetention(calc.actualRetentionDays, lang)}
                         </span>
                       </div>
                     ) : (
@@ -847,7 +851,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
 
                       <NumericInput
                         compact
-                        label={lang === 'ru' ? 'Зап./файл' : 'Recs/file'}
+                        label={lang === 'ru' ? 'Зап./сегм.' : 'Recs/segment'}
                         value={log.recordsPerLog}
                         min={100}
                         max={maxModelRecords}
@@ -898,7 +902,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
                       {calc && log.enabled ? (
                         <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-semibold">
-                            {calc.recommendedLogFiles} {lang === 'ru' ? 'файл.' : 'files'}
+                            {calc.recommendedLogFiles} {lang === 'ru' ? 'сегм.' : 'segs'}
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold">
                             {formatCompactSize(calc.totalLogMb)}
@@ -947,7 +951,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
             </label>
             {includeAudit && calcById.get('audit_trail') && (
               <div className="pl-6 text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
-                {calcById.get('audit_trail')!.recommendedLogFiles} {lang === 'ru' ? 'файл.' : 'files'} ·{' '}
+                {calcById.get('audit_trail')!.recommendedLogFiles} {lang === 'ru' ? 'сегм.' : 'segs'} ·{' '}
                 {formatCompactSize(calcById.get('audit_trail')!.totalLogMb)}
               </div>
             )}

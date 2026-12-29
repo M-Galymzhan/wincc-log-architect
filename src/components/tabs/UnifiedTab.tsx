@@ -7,6 +7,7 @@ import {
   UnifiedResult,
   UnifiedDeviceModel,
   UnifiedStorageBackend,
+  UnifiedTiaVersion,
   Language,
   ToastMessage,
   UnifiedDataLogConfig,
@@ -18,11 +19,13 @@ import {
   createId,
 } from '../../lib/types';
 import { translations, formatPlural } from '../../lib/i18n';
+import type { ProjectContextValue } from '../../hooks/useProjectStore';
 import { getUnifiedModelSpecs } from '../../lib/calculator/unifiedEngine';
 import {
   estimateMaxRetentionDays,
   estimateUnifiedTagRowMetrics,
   formatCompactSize,
+  formatRate,
   formatTiaDaysSpan,
   formatTiaTimeSpan,
   getStorageMountPath,
@@ -42,8 +45,10 @@ import { StorageMediumSection } from '../workbench/StorageMediumSection';
 import { UnifiedLogManager } from '../workbench/MultiLogManager';
 import { UnifiedLogSpecTable } from '../workbench/LogSpecificationTable';
 import { TagDataTable, TagDataTableColumn } from '../workbench/TagDataTable';
+import { TAG_ROW_HEIGHT, TagIdentityCell } from '../workbench/TagIdentityCell';
+import { AlarmSignalsTable } from '../workbench/AlarmSignalsTable';
 import { KpiMetricCard, KpiStatGrid, Isa18StatusCard } from '../workbench/KpiRail';
-import { WarningsPanel } from '../workbench/WarningsPanel';
+import { WarningsPanel, statusFromIssues } from '../workbench/WarningsPanel';
 import { StorageBreakdownBar } from '../charts/StorageBreakdownBar';
 import { FlashWearChart } from '../charts/FlashWearChart';
 import { SqlCapGauge } from '../charts/SqlCapGauge';
@@ -56,7 +61,13 @@ import {
   downloadXlsxFile,
   type TiaXlsxExportOptions,
 } from '../../lib/tiaExporter';
-import { convertToUnifiedTags, ParsedTagItem } from '../../lib/tagImporter';
+import { convertToUnifiedTags, ParsedTagItem, resolveImportedLogs } from '../../lib/tagImporter';
+import { buildBulkRows } from '../../lib/bulkTags';
+import { DEFAULT_ONCHANGE_RATE } from '../../lib/calculator/loggingRates';
+import { getEffectiveNandClass } from '../../lib/calculator/flashEndurance';
+import { getSqlDatabaseLimitGb } from '../../lib/calculator/siemensLimits';
+import { resolveLogId } from '../../lib/calculator/common';
+import { importToast } from '../ImportTagsModal';
 import { Plus, Trash2, Layers, Bell, Cpu, Upload, Database, Wand2 } from 'lucide-react';
 
 interface UnifiedTabProps {
@@ -66,21 +77,22 @@ interface UnifiedTabProps {
   setConfig: React.Dispatch<React.SetStateAction<UnifiedConfig>>;
   result: UnifiedResult;
   lang: Language;
-  onShowToast?: (message: string, type?: ToastMessage['type'], undoAction?: () => void) => void;
-  onUndo?: () => void;
+  onShowToast: (message: string, type?: ToastMessage['type']) => void;
+  /** Changes the project in one undo step and offers to undo it in the toast. */
+  onApply: ProjectContextValue['updateProject'];
 }
 
 const UNIFIED_MODELS: { value: UnifiedDeviceModel; group: 'basic' | 'comfort' | 'pc'; label: string }[] = [
-  { value: 'ubp_mtp400', group: 'basic', label: 'Unified Basic MTP400 (50 tags, USB)' },
-  { value: 'ubp_mtp700', group: 'basic', label: 'Unified Basic MTP700 (50 tags, USB)' },
-  { value: 'ubp_mtp1000', group: 'basic', label: 'Unified Basic MTP1000 (50 tags, USB)' },
-  { value: 'ubp_mtp1200', group: 'basic', label: 'Unified Basic MTP1200 (50 tags, USB)' },
-  { value: 'ucp_mtp700', group: 'comfort', label: 'Unified Comfort MTP700 (5,000 tags)' },
-  { value: 'ucp_mtp1000', group: 'comfort', label: 'Unified Comfort MTP1000 (5,000 tags)' },
-  { value: 'ucp_mtp1200', group: 'comfort', label: 'Unified Comfort MTP1200 (5,000 tags)' },
-  { value: 'ucp_mtp1500', group: 'comfort', label: 'Unified Comfort MTP1500 (5,000 tags)' },
-  { value: 'ucp_mtp1900', group: 'comfort', label: 'Unified Comfort MTP1900 (5,000 tags)' },
-  { value: 'ucp_mtp2200', group: 'comfort', label: 'Unified Comfort MTP2200 (5,000 tags)' },
+  { value: 'ubp_mtp400', group: 'basic', label: 'Unified Basic MTP400 (USB)' },
+  { value: 'ubp_mtp700', group: 'basic', label: 'Unified Basic MTP700 (USB)' },
+  { value: 'ubp_mtp1000', group: 'basic', label: 'Unified Basic MTP1000 (USB)' },
+  { value: 'ubp_mtp1200', group: 'basic', label: 'Unified Basic MTP1200 (USB)' },
+  { value: 'ucp_mtp700', group: 'comfort', label: 'Unified Comfort MTP700' },
+  { value: 'ucp_mtp1000', group: 'comfort', label: 'Unified Comfort MTP1000' },
+  { value: 'ucp_mtp1200', group: 'comfort', label: 'Unified Comfort MTP1200' },
+  { value: 'ucp_mtp1500', group: 'comfort', label: 'Unified Comfort MTP1500' },
+  { value: 'ucp_mtp1900', group: 'comfort', label: 'Unified Comfort MTP1900' },
+  { value: 'ucp_mtp2200', group: 'comfort', label: 'Unified Comfort MTP2200' },
   { value: 'pc_rt', group: 'pc', label: 'WinCC Unified PC Runtime (SQLite / MS SQL)' },
 ];
 
@@ -96,8 +108,24 @@ const RETENTION_PRESETS = [
 const DATA_TYPES: TagDataType[] = ['Real', 'LReal', 'DInt', 'Int', 'Bool', 'String'];
 
 export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
-  ({ tags, setTags, config, setConfig, result, lang, onShowToast, onUndo }) => {
+  ({ tags, setTags, config, setConfig, result, lang, onShowToast, onApply }) => {
     const t = translations[lang];
+    const applyTags = useCallback(
+      (
+        updater: (prev: UnifiedTag[]) => UnifiedTag[],
+        message: string,
+        type?: ToastMessage['type']
+      ) => onApply((p) => ({ ...p, unifiedTags: updater(p.unifiedTags) }), message, type),
+      [onApply]
+    );
+    const applyConfig = useCallback(
+      (
+        updater: (prev: UnifiedConfig) => UnifiedConfig,
+        message: string,
+        type?: ToastMessage['type']
+      ) => onApply((p) => ({ ...p, unifiedConfig: updater(p.unifiedConfig) }), message, type),
+      [onApply]
+    );
     const [activeCategory, setActiveCategory] = useState<'data' | 'alarm'>('data');
     const [modeFilter, setModeFilter] = useState<string>('all');
     const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -133,7 +161,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
     const alarmTagSummaryByLog = useMemo(() => {
       const map: Record<string, { tagCount: number; eventsPerDay: number }> = {};
       alarmTags.forEach((at) => {
-        const targetId = at.alarmLogId || alarmLogs[0]?.id || 'alarms_log';
+        const targetId = resolveLogId(at.alarmLogId, alarmLogs) ?? 'alarms_log';
         if (!map[targetId]) map[targetId] = { tagCount: 0, eventsPerDay: 0 };
         const qty = Math.max(1, at.count || 1);
         map[targetId].tagCount += qty;
@@ -174,6 +202,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             : prev.storageMedium === 'ssd_custom'
               ? 'sd_32g_indoor'
               : prev.storageMedium,
+        nandClass: undefined,
         storageSizeGb: isPc
           ? Math.max(prev.storageSizeGb || 256, 128)
           : isBasic && prev.storageMedium !== 'usb_custom'
@@ -188,7 +217,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       setConfig((prev) => ({
         ...prev,
         storageBackend: backend,
-        sqlEdition: prev.sqlEdition || 'standard_enterprise',
+        sqlEdition: prev.sqlEdition || 'express',
       }));
     };
 
@@ -199,25 +228,22 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         maxDailyBytes,
         config.headroomPct,
         currentBackend === 'mssql',
-        config.sqlEdition === 'express'
+        getSqlDatabaseLimitGb(config.sqlEdition),
+        Math.floor(modelSpecs.recommendedSegments / Math.max(1, activeLogItems.length))
       );
-      setConfig((prev) => ({
+      applyConfig((prev) => ({
         ...prev,
         segmentHours: optimal,
         dataLogs: (prev.dataLogs || dataLogs).map((dl) => ({ ...dl, segmentHours: undefined })),
         alarmLogs: (prev.alarmLogs || alarmLogs).map((al) => ({ ...al, segmentHours: undefined })),
-      }));
-      onShowToast?.(
-        lang === 'ru'
+      }), lang === 'ru'
           ? `Подобран оптимальный сегмент: ${formatTiaTimeSpan(optimal)} (${optimal} ч)`
           : `Optimal segment applied: ${formatTiaTimeSpan(optimal)} (${optimal} h)`,
-        'success',
-        onUndo
-      );
+        'success');
     };
 
     const handleResetLogOverrides = () => {
-      setConfig((prev) => ({
+      applyConfig((prev) => ({
         ...prev,
         dataLogs: (prev.dataLogs || dataLogs).map((dl) => ({
           ...dl,
@@ -229,29 +255,30 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           retentionDays: undefined,
           segmentHours: undefined,
         })),
-      }));
-      onShowToast?.(
-        lang === 'ru'
+      }), lang === 'ru'
           ? 'Все журналы синхронизированы с глобальными сроком и сегментом'
           : 'All logs synced to global retention and segment period',
-        'info',
-        onUndo
-      );
+        'info');
     };
 
     const handleAddTag = () => {
-      const newTag: UnifiedTag = {
-        id: createId('ut'),
-        description: `Sensor_${tags.length + 1}`,
-        mode: 'cyclic',
-        cycleSec: 1,
-        entriesPerSec: 1,
-        count: 1,
-        dataType: 'Real',
-        dataLogId: dataLogs[0]?.id,
-      };
-      setTags((prev) => [...prev, newTag]);
-      onShowToast?.(lang === 'ru' ? 'Тег добавлен' : 'Tag added', 'success');
+      applyTags(
+        (prev) => [
+          ...prev,
+          {
+            id: createId('ut'),
+            name: `Sensor_${prev.length + 1}`,
+            description: '',
+            mode: 'cyclic',
+            cycleSec: 1,
+            entriesPerSec: 1,
+            count: 1,
+            dataType: 'Real',
+            dataLogId: dataLogs[0]?.id,
+          },
+        ],
+        lang === 'ru' ? 'Тег добавлен' : 'Tag added'
+      );
     };
 
     const handleAddSingleAlarm = () => {
@@ -264,8 +291,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         count: 1,
         alarmLogId: alarmLogs[0]?.id || 'alarms_log',
       };
-      setConfig((prev) => ({ ...prev, alarmTags: [...(prev.alarmTags || []), nextAlarm] }));
-      onShowToast?.(lang === 'ru' ? 'Сигнал тревоги добавлен' : 'Alarm signal added', 'success');
+      applyConfig((prev) => ({ ...prev, alarmTags: [...(prev.alarmTags || []), nextAlarm] }), lang === 'ru' ? 'Сигнал тревоги добавлен' : 'Alarm signal added', 'success');
     };
 
     const handleBulkAdd = (params: {
@@ -276,51 +302,44 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       dataType?: TagDataType;
       asGroup?: boolean;
     }) => {
-      const defaultLogId = dataLogs[0]?.id;
-      if (params.asGroup !== false) {
-        const grouped: UnifiedTag = {
-          id: createId('ut'),
-          description: `${params.prefix} (${params.count}x)`,
-          mode: params.mode,
-          cycleSec: params.cycleSec,
-          entriesPerSec: params.mode === 'cyclic' ? 1 / Math.max(0.01, params.cycleSec) : 0.2,
-          count: params.count,
-          dataType: params.dataType || 'Real',
-          dataLogId: defaultLogId,
-        };
-        setTags((prev) => [...prev, grouped]);
-      } else {
-        const limit = Math.min(params.count, 500);
-        const batch: UnifiedTag[] = Array.from({ length: limit }, (_, idx) => ({
-          id: createId('ut'),
-          description: `${params.prefix}${idx + 1}`,
-          mode: params.mode,
-          cycleSec: params.cycleSec,
-          entriesPerSec: params.mode === 'cyclic' ? 1 / Math.max(0.01, params.cycleSec) : 0.2,
-          count: 1,
-          dataType: params.dataType || 'Real',
-          dataLogId: defaultLogId,
-        }));
-        setTags((prev) => [...prev, ...batch]);
-      }
-      onShowToast?.(
-        lang === 'ru' ? `Добавлено тегов: ${params.count}` : `Added ${params.count} tags`,
-        'success',
-        onUndo
+      const rows = buildBulkRows<UnifiedTag>(params, ({ name, count }) => ({
+        id: createId('ut'),
+        name,
+        description: '',
+        mode: params.mode,
+        cycleSec: params.cycleSec,
+        entriesPerSec:
+          params.mode === 'cyclic' ? 1 / Math.max(0.01, params.cycleSec) : DEFAULT_ONCHANGE_RATE,
+        count,
+        dataType: params.dataType || 'Real',
+        dataLogId: dataLogs[0]?.id,
+      }));
+      const added = rows.reduce((sum, row) => sum + row.count, 0);
+      applyTags(
+        (prev) => [...prev, ...rows],
+        lang === 'ru' ? `Добавлено тегов: ${added}` : `Added ${added} tags`
       );
     };
 
     const handleImportTags = (parsed: ParsedTagItem[], mode: 'append' | 'replace') => {
-      const defaultLogId = dataLogs[0]?.id;
-      const converted = convertToUnifiedTags(parsed).map((tag) => ({
+      const { logs, created, logIds } = resolveImportedLogs<UnifiedDataLogConfig>(
+        parsed,
+        dataLogs,
+        (name) => ({ id: createId('dl'), name, enabled: true }),
+        modelSpecs.maxLogs
+      );
+      const converted = convertToUnifiedTags(parsed).map((tag, index) => ({
         ...tag,
-        dataLogId: tag.dataLogId || defaultLogId,
+        dataLogId: logIds[index],
       }));
-      setTags((prev) => (mode === 'replace' ? converted : [...prev, ...converted]));
-      onShowToast?.(
-        t.importToastSuccess.replace('{n}', String(converted.length)),
-        'success',
-        onUndo
+      onApply(
+        (project) => ({
+          ...project,
+          unifiedTags: mode === 'replace' ? converted : [...project.unifiedTags, ...converted],
+          unifiedConfig:
+            created.length > 0 ? { ...project.unifiedConfig, dataLogs: logs } : project.unifiedConfig,
+        }),
+        importToast(converted.length, created, lang)
       );
     };
 
@@ -333,17 +352,16 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
 
     const handleDeleteTag = useCallback(
       (id: string) => {
-        setTags((prev) => prev.filter((tag) => tag.id !== id));
-        onShowToast?.(lang === 'ru' ? 'Тег удален' : 'Tag removed', 'info', onUndo);
+        applyTags((prev) => prev.filter((tag) => tag.id !== id), lang === 'ru' ? 'Тег удалён' : 'Tag removed', 'info');
       },
-      [setTags, onShowToast, lang, onUndo]
+      [applyTags, lang]
     );
 
     const filteredTags = useMemo(() => {
       return tags.filter((tag) => {
         if (modeFilter !== 'all' && tag.mode !== modeFilter) return false;
         if (typeFilter !== 'all' && tag.dataType !== typeFilter) return false;
-        if (logFilter !== 'all' && (tag.dataLogId || dataLogs[0]?.id) !== logFilter) return false;
+        if (logFilter !== 'all' && resolveLogId(tag.dataLogId, dataLogs) !== logFilter) return false;
         return true;
       });
     }, [tags, modeFilter, typeFilter, logFilter, dataLogs]);
@@ -357,13 +375,13 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         { ...opts, gmpRelevant: config.includeAudit }
       );
       downloadXlsxFile(bytes, 'TIA_Unified_Logging_Tags.xlsx');
-      onShowToast?.(t.toastExportXlsx, 'success');
+      onShowToast(t.toastExportXlsx, 'success');
     };
 
     const handleExportDataCsv = () => {
       const csv = generateTiaPortalCsv('unified', tags, dataLogs[0]?.name || 'Trend_Logs', dataLogs);
       downloadFile(csv, 'TIA_Unified_Logging_Tags.csv');
-      onShowToast?.(t.toastExportCsv, 'success');
+      onShowToast(t.toastExportCsv, 'success');
     };
 
     const handleExportAlarmXlsx = async (opts?: TiaXlsxExportOptions) => {
@@ -372,50 +390,34 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         platform: 'unified',
       });
       downloadXlsxFile(bytes, 'TIA_Unified_Alarm_Tags.xlsx');
-      onShowToast?.(t.toastExportXlsx, 'success');
+      onShowToast(t.toastExportXlsx, 'success');
     };
 
     const handleExportAlarmCsv = () => {
       const csv = generateTiaPortalAlarmCsv(alarmTags, alarmLogs);
       downloadFile(csv, 'TIA_Unified_Alarm_Tags.csv');
-      onShowToast?.(t.toastExportCsv, 'success');
+      onShowToast(t.toastExportCsv, 'success');
     };
 
     const columns: TagDataTableColumn<UnifiedTag>[] = useMemo(
       () => [
         {
-          key: 'description',
-          header: lang === 'ru' ? 'Имя / Описание тега' : 'Tag Name / Description',
-          widthClass: 'min-w-[170px]',
-          render: (tag) => {
-            const metrics = estimateUnifiedTagRowMetrics(
-              tag,
-              config.perEntryBytes,
-              config.retentionDays,
-              config.headroomPct
-            );
-            return (
-              <div className="space-y-1">
-                <input
-                  type="text"
-                  value={tag.description}
-                  onChange={(e) => handleUpdateTag(tag.id, { description: e.target.value })}
-                  aria-label={lang === 'ru' ? 'Описание тега' : 'Tag description'}
-                  className="w-full min-h-[34px] px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent hover:border-slate-400 focus:border-[#00646E] text-slate-900 dark:text-slate-100"
-                />
-                {metrics.hasSmoothing && (
-                  <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300">
-                    {tag.smoothingMode === 'swinging_door' ? 'Swinging Door' : 'Smoothed'} (-{metrics.smoothingSavedPct}%)
-                  </span>
-                )}
-              </div>
-            );
-          },
+          key: 'identity',
+          header: lang === 'ru' ? 'Имя и описание тега' : 'Tag name and description',
+          widthClass: 'min-w-[180px]',
+          render: (tag) => (
+            <TagIdentityCell
+              lang={lang}
+              name={tag.name}
+              description={tag.description}
+              onChange={(patch) => handleUpdateTag(tag.id, patch)}
+            />
+          ),
         },
         {
           key: 'dataType',
           header: lang === 'ru' ? 'Тип' : 'Type',
-          widthClass: 'w-24',
+          widthClass: 'w-24 min-w-[92px]',
           render: (tag) => (
             <select
               value={tag.dataType}
@@ -434,7 +436,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         {
           key: 'mode',
           header: lang === 'ru' ? 'Режим' : 'Mode',
-          widthClass: 'w-32',
+          widthClass: 'w-32 min-w-[124px]',
           render: (tag) => (
             <select
               value={tag.mode}
@@ -451,7 +453,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         {
           key: 'rate',
           header: lang === 'ru' ? 'Цикл / Частота' : 'Cycle / Rate',
-          widthClass: 'w-28',
+          widthClass: 'w-28 min-w-[108px]',
           render: (tag) =>
             tag.mode === 'cyclic' ? (
               <NumericInput
@@ -472,7 +474,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 compact
                 ariaLabel={lang === 'ru' ? 'Записей в секунду' : 'Entries per second'}
                 value={tag.entriesPerSec}
-                min={0.001}
+                min={0}
                 unit="/s"
                 onChange={(val) => handleUpdateTag(tag.id, { entriesPerSec: val })}
               />
@@ -481,7 +483,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         {
           key: 'count',
           header: lang === 'ru' ? 'Кол-во' : 'Qty',
-          widthClass: 'w-20',
+          widthClass: 'w-20 min-w-[72px]',
           render: (tag) => (
             <NumericInput
               compact
@@ -496,10 +498,10 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         {
           key: 'log',
           header: lang === 'ru' ? 'Журнал' : 'Data Log',
-          widthClass: 'w-32',
+          widthClass: 'w-32 min-w-[124px]',
           render: (tag) => (
             <select
-              value={tag.dataLogId || dataLogs[0]?.id || ''}
+              value={resolveLogId(tag.dataLogId, dataLogs) ?? ''}
               onChange={(e) => handleUpdateTag(tag.id, { dataLogId: e.target.value })}
               aria-label={lang === 'ru' ? 'Журнал данных' : 'Data log'}
               className="w-full min-h-[34px] px-1.5 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-800 dark:text-slate-200"
@@ -515,10 +517,10 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         {
           key: 'impact',
           header: lang === 'ru' ? 'Вклад' : 'Impact',
-          widthClass: 'w-28',
+          widthClass: 'w-28 whitespace-nowrap',
           align: 'right',
           render: (tag) => {
-            const logObj = dataLogs.find((dl) => dl.id === (tag.dataLogId || dataLogs[0]?.id));
+            const logObj = dataLogs.find((dl) => dl.id === resolveLogId(tag.dataLogId, dataLogs));
             const rowRetDays = logObj?.retentionDays ?? config.retentionDays;
             const m = estimateUnifiedTagRowMetrics(
               tag,
@@ -532,8 +534,20 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                   {formatCompactSize(m.totalMb)}
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                  {m.ratePerSec.toFixed(1)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
+                  {formatRate(m.ratePerSec)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
                 </div>
+                {m.hasSmoothing && (
+                  <div
+                    className="text-[11px] text-emerald-700 dark:text-emerald-400"
+                    title={
+                      lang === 'ru'
+                        ? 'Оценка: доля записей после сглаживания и пределов зависит от шума сигнала'
+                        : 'Estimate: the share left after smoothing and limits depends on signal noise'
+                    }
+                  >
+                    {lang === 'ru' ? 'сглаж.' : 'smooth.'} -{m.smoothingSavedPct}%
+                  </div>
+                )}
               </div>
             );
           },
@@ -547,7 +561,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             <button
               type="button"
               onClick={() => handleDeleteTag(tag.id)}
-              aria-label={lang === 'ru' ? `Удалить ${tag.description}` : `Delete ${tag.description}`}
+              aria-label={lang === 'ru' ? `Удалить ${tag.name || tag.description}` : `Delete ${tag.name || tag.description}`}
               className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               <Trash2 className="w-4 h-4" aria-hidden="true" />
@@ -597,30 +611,32 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       [selectedKpiLogId, activeLogItems]
     );
 
-    const primaryFootprint =
-      result.totalStorageUsedGb >= 1
-        ? `${result.totalStorageUsedGb.toFixed(2)} GB`
-        : `${result.totalStorageUsedMb} MB`;
+    const primaryFootprint = formatCompactSize(result.totalStorageUsedMb);
 
-    const maxFitDays = useMemo(
-      () =>
-        estimateMaxRetentionDays(
-          config.storageSizeGb || 32,
-          result.totalStorageUsedGb,
-          config.retentionDays
-        ),
-      [config.storageSizeGb, result.totalStorageUsedGb, config.retentionDays]
-    );
+    const maxFitDays = useMemo(() => {
+      // Logs with their own retention do not follow the global setting
+      const ownRetention = new Set(
+        [...dataLogs, ...alarmLogs].filter((l) => l.retentionDays !== undefined).map((l) => l.id)
+      );
+      const sumGb = (own: boolean) =>
+        activeLogItems
+          .filter((l) => ownRetention.has(l.id) === own)
+          .reduce((sum, l) => sum + l.totalLogGb, 0);
+      const ldfFactor =
+        result.totalStorageUsedGb > 0 ? result.totalStorageUsedGb / (sumGb(true) + sumGb(false) || 1) : 1;
+      return estimateMaxRetentionDays(
+        config.storageSizeGb || 32,
+        sumGb(false) * ldfFactor,
+        config.retentionDays,
+        0.85,
+        sumGb(true) * ldfFactor
+      );
+    }, [dataLogs, alarmLogs, activeLogItems, config.storageSizeGb, config.retentionDays, result.totalStorageUsedGb]);
 
     const maxSegMdfGb = useMemo(
       () => Math.max(0, ...result.logItems.map((l) => l.segmentMdfGb || 0)),
       [result.logItems]
     );
-    const totalAttachedSegs = useMemo(
-      () => result.logItems.reduce((sum, l) => sum + l.totalSegments, 0),
-      [result.logItems]
-    );
-
     const flashValueText = !result.flashLifeApplicable
       ? result.flashLifeReason === 'overflow'
         ? t.flashLifeOverflow
@@ -628,6 +644,9 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           ? t.flashLifeZeroWrites
           : 'N/A (PC)'
       : `~${result.estimatedFlashLifeYears.toFixed(1)} ${lang === 'ru' ? 'лет' : 'yrs'}`;
+
+    // Directly below the main figure: at the end of the panel a remark would be out of sight
+    const issuesPanel = <WarningsPanel issues={result.issues} lang={lang} />;
 
     const kpiRail = (
       <>
@@ -653,7 +672,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               </option>
               {activeLogItems.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.name} ({l.sqliteSegmentMb} MB/seg)
+                  {l.name} ({formatCompactSize(l.sqliteSegmentMb)}/seg)
                 </option>
               ))}
             </select>
@@ -667,20 +686,21 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               label={`${focusedLog.name} (${lang === 'ru' ? 'Max log size' : 'Max log size'})`}
               value={formatCompactSize(focusedLog.totalLogMb)}
               sublabel={`${Math.round(focusedLog.totalLogMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} MB (${focusedLog.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'карты' : 'of medium'})`}
-              status={focusedLog.expressSegmentExceeded || focusedLog.totalSegments > modelSpecs.maxSegmentsPerLog ? 'critical' : 'safe'}
-              copyText={String(Math.round(focusedLog.totalLogMb))}
+              status={focusedLog.expressSegmentExceeded || focusedLog.logLimitExceeded ? 'critical' : 'safe'}
+              copyText={String(Math.ceil(focusedLog.totalLogMb))}
             />
+            {issuesPanel}
             <KpiStatGrid
               items={[
                 {
-                  label: lang === 'ru' ? 'Max segment (4 МБ шаг)' : 'Max segment (4 MB step)',
-                  value: `${focusedLog.sqliteSegmentMb} MB`,
+                  label: 'Max segment',
+                  value: formatCompactSize(focusedLog.sqliteSegmentMb),
                   tone: 'accent',
                 },
                 {
                   label: lang === 'ru' ? 'Сегментов' : 'Segments',
-                  value: `${focusedLog.totalSegments} / ${modelSpecs.maxSegmentsPerLog}`,
-                  tone: focusedLog.totalSegments > modelSpecs.maxSegmentsPerLog ? 'critical' : 'default',
+                  value: String(focusedLog.totalSegments),
+                  tone: currentBackend === 'sqlite' && focusedLog.totalSegments < 3 ? 'warning' : 'default',
                 },
                 {
                   label: 'Segment period (TIA)',
@@ -714,15 +734,10 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                     : ` · fits ~${maxFitDays} d`
                   : ''
               }`}
-              status={
-                result.storageOccupancyPct > 90 || result.sqlExpressLimitExceeded
-                  ? 'critical'
-                  : result.storageOccupancyPct > 75 || result.warnings.length > 0
-                    ? 'warning'
-                    : 'safe'
-              }
+              status={statusFromIssues(result.issues)}
               copyText={primaryFootprint}
             />
+            {issuesPanel}
 
             {/* Compact per-log breakdown inside the right KPI rail */}
             {activeLogItems.length > 0 && (
@@ -746,7 +761,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                       </span>
                       <span className="font-mono num-tabular shrink-0 flex items-center gap-1.5">
                         <span className="text-[#00646E] dark:text-[#22C4D6] font-semibold">
-                          {item.sqliteSegmentMb} MB
+                          {formatCompactSize(item.sqliteSegmentMb)}
                         </span>
                         <span className="text-slate-400">/</span>
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
@@ -762,14 +777,22 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             <KpiStatGrid
               items={[
                 {
-                  label: lang === 'ru' ? 'Макс. сегмент (4 МБ шаг)' : 'Max Segment (4 MB step)',
-                  value: `${result.sqliteSegmentMb} MB`,
+                  label: lang === 'ru' ? 'Самый большой сегмент' : 'Largest segment',
+                  value: formatCompactSize(result.sqliteSegmentMb),
                   tone: 'accent',
                 },
                 {
-                  label: lang === 'ru' ? 'Сегментов (макс/журнал)' : 'Segments (max/log)',
-                  value: `${result.totalSegments} / ${modelSpecs.maxSegmentsPerLog}`,
-                  tone: result.rule3SegmentsValid ? 'default' : 'critical',
+                  label:
+                    lang === 'ru'
+                      ? `Сегментов во всех (реком. до ${modelSpecs.recommendedSegments})`
+                      : `Segments in all logs (up to ${modelSpecs.recommendedSegments} advised)`,
+                  value: result.totalSegmentsAllLogs.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US'),
+                  tone:
+                    result.totalSegmentsAllLogs > modelSpecs.maxSegments
+                      ? 'critical'
+                      : result.totalSegmentsAllLogs > modelSpecs.recommendedSegments || !result.rule3SegmentsValid
+                        ? 'warning'
+                        : 'default',
                 },
                 {
                   label: lang === 'ru' ? 'Лимит тегов модели' : 'Model Tag Limit',
@@ -800,9 +823,8 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
 
         <TrafficGauge
           rate={result.totalEntriesPerSec}
-          maxRate={currentBackend === 'mssql' ? 6000 : 800}
-          warnThreshold={modelSpecs.maxRateWarn}
-          critThreshold={modelSpecs.maxRateCrit}
+          warnThreshold={result.maxRateWarn}
+          critThreshold={result.maxRateCrit}
           lang={lang}
         />
 
@@ -816,8 +838,9 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
               <SqlCapGauge
                 maxSegmentMdfGb={maxSegMdfGb}
-                isExpress={config.sqlEdition === 'express'}
-                totalAttachedSegments={totalAttachedSegs}
+                limitGb={getSqlDatabaseLimitGb(config.sqlEdition)}
+                totalAttachedSegments={result.totalSegmentsAllLogs}
+                maxAttachedSegments={modelSpecs.recommendedSegments}
                 lang={lang}
               />
             </div>
@@ -837,7 +860,6 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
 
         <Isa18StatusCard assessment={result.isa18AlarmAssessment} lang={lang} />
         <NetworkBandwidthCard network={result.network} lang={lang} />
-        <WarningsPanel warnings={result.warnings} lang={lang} />
       </>
     );
 
@@ -849,7 +871,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           mobileSummaryPrimaryLabel={lang === 'ru' ? 'Объем архива' : 'Archive Size'}
           mobileSummaryPrimaryValue={primaryFootprint}
           mobileSummarySecondaryLabel={lang === 'ru' ? 'Нагрузка' : 'Write Rate'}
-          mobileSummarySecondaryValue={`${result.totalEntriesPerSec.toFixed(1)}/s`}
+          mobileSummarySecondaryValue={`${formatRate(result.totalEntriesPerSec)}/s`}
           warningCount={result.warnings.length}
         >
           {/* 1. Hardware Model & Database Configuration */}
@@ -867,8 +889,8 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 bg-[#E6F4F5] dark:bg-[#00646E]/25 text-[#00646E] dark:text-[#22C4D6] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
                 title={
                   lang === 'ru'
-                    ? 'Автоматически подобрать длину сегмента под лимиты Siemens (3..400 сегментов)'
-                    : 'Auto-select optimal segment period within Siemens limits (3..400 segments)'
+                    ? 'Автоматически подобрать длину сегмента под рекомендации Siemens: от 3 сегментов в журнале, до 1000 во всех (MS SQL до 3000)'
+                    : 'Auto-select optimal segment period within Siemens recommendations: at least 3 segments per log, up to 1000 in all logs (MS SQL 3000)'
                 }
               >
                 <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -967,14 +989,19 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 </label>
                 <select
                   id="unified-sql-edition"
-                  value={config.sqlEdition || 'standard_enterprise'}
+                  value={config.sqlEdition || 'express'}
                   onChange={(e) =>
                     setConfig((prev) => ({ ...prev, sqlEdition: e.target.value as SqlServerEdition }))
                   }
                   className="min-h-[38px] px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 >
                   <option value="standard_enterprise">SQL Server Standard / Enterprise</option>
-                  <option value="express">SQL Server Express (10 GB / segment)</option>
+                  <option value="express">
+                    {lang === 'ru' ? 'Express до 2022 (10 ГБ на базу)' : 'Express up to 2022 (10 GB per database)'}
+                  </option>
+                  <option value="express_2025">
+                    {lang === 'ru' ? 'SQL Server 2025 Express (50 ГБ на базу)' : 'SQL Server 2025 Express (50 GB per database)'}
+                  </option>
                 </select>
               </div>
             )}
@@ -1020,13 +1047,37 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="unified-tia-version"
+                  className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                >
+                  {lang === 'ru' ? 'Версия TIA Portal' : 'TIA Portal version'}
+                </label>
+                <select
+                  id="unified-tia-version"
+                  value={config.tiaVersion || 'v18_or_newer'}
+                  onChange={(e) =>
+                    setConfig((prev) => ({ ...prev, tiaVersion: e.target.value as UnifiedTiaVersion }))
+                  }
+                  className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
+                >
+                  <option value="v18_or_newer">{lang === 'ru' ? 'V18 и новее' : 'V18 and newer'}</option>
+                  <option value="v17_or_older">
+                    {lang === 'ru' ? 'V17 и старше (500 000 зап. на журнал)' : 'V17 and older (500,000 rec. per log)'}
+                  </option>
+                </select>
+              </div>
               <NumericInput
-                label={lang === 'ru' ? 'Байт на запись' : 'Bytes / entry'}
+                label={lang === 'ru' ? 'Байт на запись (32 бита)' : 'Bytes per entry (32-bit)'}
                 value={config.perEntryBytes}
                 min={16}
                 integer
                 unit="B"
+                helperText={
+                  lang === 'ru' ? 'Siemens: около 80 Б, текст 586 Б' : 'Siemens: about 80 B, text 586 B'
+                }
                 onChange={(val) => setConfig((prev) => ({ ...prev, perEntryBytes: val }))}
               />
               <NumericInput
@@ -1046,12 +1097,13 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             lang={lang}
             logItems={result.logItems}
             storageBackend={currentBackend}
-            maxSegmentsPerLog={modelSpecs.maxSegmentsPerLog}
+            totalSegments={result.totalSegmentsAllLogs}
+            recommendedSegments={modelSpecs.recommendedSegments}
             sqlLdfGb={result.sqlLdfGb}
             totalStorageUsedMb={result.totalStorageUsedMb}
             storageOccupancyPct={result.storageOccupancyPct}
             mountPath={mountPath}
-            onCopyToast={() => onShowToast?.(t.toastCopied, 'success')}
+            onCopyToast={() => onShowToast(t.toastCopied, 'success')}
           />
 
           {/* 3. Storage Medium */}
@@ -1063,13 +1115,13 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             isMssql={currentBackend === 'mssql'}
             storageMedium={config.storageMedium}
             storageSizeGb={config.storageSizeGb}
-            nandClass={config.nandClass || 'slc'}
-            onChangeMedium={(medium, defaultSizeGb, defaultNand) =>
+            nandClass={getEffectiveNandClass(config.storageMedium, config.nandClass)}
+            onChangeMedium={(medium, defaultSizeGb) =>
               setConfig((prev) => ({
                 ...prev,
                 storageMedium: medium,
                 storageSizeGb: defaultSizeGb ?? prev.storageSizeGb,
-                nandClass: defaultNand ?? prev.nandClass,
+                nandClass: undefined,
               }))
             }
             onChangeSizeGb={(gb) => setConfig((prev) => ({ ...prev, storageSizeGb: gb }))}
@@ -1212,6 +1264,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 lang={lang}
                 items={filteredTags}
                 columns={columns}
+                rowHeight={TAG_ROW_HEIGHT}
                 getSearchText={(tag) => `${tag.description} ${tag.name || ''} ${tag.dataType}`}
                 emptyMessage={
                   lang === 'ru'
@@ -1288,151 +1341,34 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 }}
                 onBulkDelete={(ids) => {
                   const idSet = new Set(ids);
-                  setTags((prev) => prev.filter((tag) => !idSet.has(tag.id)));
-                  onShowToast?.(
-                    lang === 'ru' ? `Удалено строк: ${ids.length}` : `Deleted ${ids.length} rows`,
-                    'info',
-                    onUndo
-                  );
+                  applyTags((prev) => prev.filter((tag) => !idSet.has(tag.id)), lang === 'ru' ? `Удалено строк: ${ids.length}` : `Deleted ${ids.length} rows`,
+                    'info');
                 }}
               />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs min-w-[600px]">
-                  <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
-                    <tr>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Имя сигнала' : 'Alarm Signal'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Класс' : 'Class'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Соб./сут' : 'Events/day'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Кол-во' : 'Qty'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Журнал' : 'Alarm Log'}</th>
-                      <th scope="col" className="px-3 py-2.5" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {alarmTags.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-600 dark:text-slate-400">
-                          {lang === 'ru'
-                            ? 'Детальные сигналы тревог не заданы. Объем тревог рассчитывается по базовым значениям журналов.'
-                            : 'No detailed alarm tags defined. Alarm volume uses base daily log rates.'}
-                        </td>
-                      </tr>
-                    ) : (
-                      alarmTags.map((at) => (
-                        <tr key={at.id}>
-                          <td className="px-3 py-2 min-w-[160px]">
-                            <input
-                              type="text"
-                              value={at.name}
-                              aria-label={lang === 'ru' ? 'Имя тревоги' : 'Alarm name'}
-                              onChange={(e) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, name: e.target.value } : item
-                                  ),
-                                }))
-                              }
-                              className="w-full min-h-[34px] px-2 py-1 font-mono text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
-                            />
-                          </td>
-                          <td className="px-3 py-2 w-28">
-                            <select
-                              value={at.alarmClass}
-                              aria-label={lang === 'ru' ? 'Класс тревоги' : 'Alarm class'}
-                              onChange={(e) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id
-                                      ? { ...item, alarmClass: e.target.value as UnifiedAlarmTag['alarmClass'] }
-                                      : item
-                                  ),
-                                }))
-                              }
-                              className="w-full min-h-[34px] px-1.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524]"
-                            >
-                              <option value="Alarm">Alarm</option>
-                              <option value="Warning">Warning</option>
-                              <option value="Event">Event</option>
-                            </select>
-                          </td>
-                          <td className="px-3 py-2 w-24">
-                            <NumericInput
-                              compact
-                              ariaLabel={lang === 'ru' ? 'Событий в сутки' : 'Events per day'}
-                              value={at.eventsPerDay}
-                              min={0}
-                              onChange={(val) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, eventsPerDay: val } : item
-                                  ),
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="px-3 py-2 w-20">
-                            <NumericInput
-                              compact
-                              ariaLabel={lang === 'ru' ? 'Количество' : 'Quantity'}
-                              value={at.count}
-                              min={1}
-                              integer
-                              onChange={(val) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, count: val } : item
-                                  ),
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="px-3 py-2 w-36">
-                            <select
-                              value={at.alarmLogId || alarmLogs[0]?.id || ''}
-                              aria-label={lang === 'ru' ? 'Журнал тревог' : 'Alarm log'}
-                              onChange={(e) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, alarmLogId: e.target.value } : item
-                                  ),
-                                }))
-                              }
-                              className="w-full min-h-[34px] px-1.5 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524]"
-                            >
-                              {alarmLogs.map((al) => (
-                                <option key={al.id} value={al.id}>
-                                  {al.name}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).filter((item) => item.id !== at.id),
-                                }))
-                              }
-                              aria-label={lang === 'ru' ? `Удалить ${at.name}` : `Delete ${at.name}`}
-                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <AlarmSignalsTable<UnifiedAlarmTag>
+                lang={lang}
+                alarms={alarmTags}
+                alarmLogs={alarmLogs}
+                emptyMessage={
+                  lang === 'ru'
+                    ? 'Отдельные сигналы не заданы. Объём тревог считается по базовым значениям журналов.'
+                    : 'No individual alarms defined. The volume uses the base daily rate of each log.'
+                }
+                onChange={(updater) =>
+                  setConfig((prev) => ({ ...prev, alarmTags: updater(prev.alarmTags || []) }))
+                }
+                onDelete={(id) =>
+                  applyConfig(
+                    (prev) => ({
+                      ...prev,
+                      alarmTags: (prev.alarmTags || []).filter((item) => item.id !== id),
+                    }),
+                    lang === 'ru' ? 'Тревога удалена' : 'Alarm removed',
+                    'info'
+                  )
+                }
+              />
             )}
           </section>
         </WorkbenchLayout>
@@ -1454,19 +1390,15 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           onAdd={(params) => {
             const nextTag: UnifiedAlarmTag = {
               id: createId('uat'),
-              name: `${params.prefix} (${params.count}x)`,
+              name: params.prefix.replace(/_+$/, '') || params.prefix,
               alarmClass: params.alarmClass,
               triggerType: params.triggerType,
               eventsPerDay: params.eventsPerDay,
               count: params.count,
               alarmLogId: params.alarmLogId,
             };
-            setConfig((prev) => ({ ...prev, alarmTags: [...(prev.alarmTags || []), nextTag] }));
-            onShowToast?.(
-              lang === 'ru' ? `Добавлено тревог: ${params.count}` : `Added ${params.count} alarms`,
-              'success',
-              onUndo
-            );
+            applyConfig((prev) => ({ ...prev, alarmTags: [...(prev.alarmTags || []), nextTag] }), lang === 'ru' ? `Добавлено тревог: ${params.count}` : `Added ${params.count} alarms`,
+              'success');
           }}
         />
 
@@ -1499,11 +1431,9 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           cancelLabel={t.btnCancel}
           onConfirm={() => {
             if (confirmState.kind === 'clear_tags') {
-              setTags([]);
-              onShowToast?.(lang === 'ru' ? 'Список тегов очищен' : 'Tag list cleared', 'info', onUndo);
+              applyTags(() => [], lang === 'ru' ? 'Список тегов очищен' : 'Tag list cleared', 'info');
             } else {
-              setConfig((prev) => ({ ...prev, alarmTags: [] }));
-              onShowToast?.(lang === 'ru' ? 'Список тревог очищен' : 'Alarm list cleared', 'info', onUndo);
+              applyConfig((prev) => ({ ...prev, alarmTags: [] }), lang === 'ru' ? 'Список тревог очищен' : 'Alarm list cleared', 'info');
             }
           }}
         />

@@ -16,10 +16,11 @@ import {
   createId,
 } from '../../lib/types';
 import { translations, formatPlural } from '../../lib/i18n';
+import type { ProjectContextValue } from '../../hooks/useProjectStore';
 import {
   estimateComfortTagRowMetrics,
-  estimateMaxRetentionDays,
   formatCompactSize,
+  formatRate,
 } from '../../lib/calculator/sizingHelpers';
 import { TrafficGauge } from '../TrafficGauge';
 import { NetworkBandwidthCard } from '../NetworkBandwidthCard';
@@ -34,8 +35,10 @@ import { StorageMediumSection } from '../workbench/StorageMediumSection';
 import { ComfortLogManager } from '../workbench/MultiLogManager';
 import { ComfortLogSpecTable } from '../workbench/LogSpecificationTable';
 import { TagDataTable, TagDataTableColumn } from '../workbench/TagDataTable';
+import { TAG_ROW_HEIGHT, TagIdentityCell } from '../workbench/TagIdentityCell';
+import { AlarmSignalsTable } from '../workbench/AlarmSignalsTable';
 import { KpiMetricCard, KpiStatGrid, Isa18StatusCard } from '../workbench/KpiRail';
-import { WarningsPanel } from '../workbench/WarningsPanel';
+import { WarningsPanel, statusFromIssues } from '../workbench/WarningsPanel';
 import { StorageBreakdownBar } from '../charts/StorageBreakdownBar';
 import { FlashWearChart } from '../charts/FlashWearChart';
 import {
@@ -47,8 +50,15 @@ import {
   downloadXlsxFile,
   type TiaXlsxExportOptions,
 } from '../../lib/tiaExporter';
-import { convertToComfortTags, ParsedTagItem } from '../../lib/tagImporter';
-import { Plus, Trash2, Layers, Bell, HardDrive, Upload } from 'lucide-react';
+import { convertToComfortTags, ParsedTagItem, resolveImportedLogs } from '../../lib/tagImporter';
+import { buildBulkRows } from '../../lib/bulkTags';
+import { DEFAULT_ONCHANGE_RATE } from '../../lib/calculator/loggingRates';
+import { getComfortModelSpecs } from '../../lib/calculator/comfortEngine';
+import { splitOverflowingLogs } from '../../lib/calculator/logSplitter';
+import { getEffectiveNandClass } from '../../lib/calculator/flashEndurance';
+import { formatRetention, resolveLogId } from '../../lib/calculator/common';
+import { importToast } from '../ImportTagsModal';
+import { Plus, Trash2, Layers, Bell, HardDrive, Split, Upload } from 'lucide-react';
 
 interface ComfortTabProps {
   tags: ComfortTag[];
@@ -57,8 +67,9 @@ interface ComfortTabProps {
   setConfig: React.Dispatch<React.SetStateAction<ComfortConfig>>;
   result: ComfortResult;
   lang: Language;
-  onShowToast?: (message: string, type?: ToastMessage['type'], undoAction?: () => void) => void;
-  onUndo?: () => void;
+  onShowToast: (message: string, type?: ToastMessage['type']) => void;
+  /** Changes the project in one undo step and offers to undo it in the toast. */
+  onApply: ProjectContextValue['updateProject'];
 }
 
 const RETENTION_PRESETS = [
@@ -69,11 +80,34 @@ const RETENTION_PRESETS = [
   { days: 365, labelRu: '1 год', labelEn: '1 yr' },
 ];
 
+const COMFORT_MODEL_OPTIONS: { value: ComfortDeviceModel; label: string }[] = [
+  { value: 'ktp400_comfort', label: 'KTP400 / KP400 Comfort' },
+  { value: 'comfort_panel', label: 'TP/KP700-1200 Comfort' },
+  { value: 'comfort_panel_15_22', label: 'TP/KP1500, TP1900, TP2200 Comfort' },
+  { value: 'rt_advanced', label: 'WinCC RT Advanced (PC)' },
+];
+
 const DATA_TYPES: TagDataType[] = ['Real', 'LReal', 'DInt', 'Int', 'Bool', 'String'];
 
 export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
-  ({ tags, setTags, config, setConfig, result, lang, onShowToast, onUndo }) => {
+  ({ tags, setTags, config, setConfig, result, lang, onShowToast, onApply }) => {
     const t = translations[lang];
+    const applyTags = useCallback(
+      (
+        updater: (prev: ComfortTag[]) => ComfortTag[],
+        message: string,
+        type?: ToastMessage['type']
+      ) => onApply((p) => ({ ...p, comfortTags: updater(p.comfortTags) }), message, type),
+      [onApply]
+    );
+    const applyConfig = useCallback(
+      (
+        updater: (prev: ComfortConfig) => ComfortConfig,
+        message: string,
+        type?: ToastMessage['type']
+      ) => onApply((p) => ({ ...p, comfortConfig: updater(p.comfortConfig) }), message, type),
+      [onApply]
+    );
     const [activeCategory, setActiveCategory] = useState<'data' | 'alarm'>('data');
     const [modeFilter, setModeFilter] = useState<string>('all');
     const [logFilter, setLogFilter] = useState<string>('all');
@@ -94,7 +128,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
               {
                 id: 'default_data_log',
                 name: 'Data_Log_1',
-                recordsPerLog: config.recordsPerLog || 50000,
+                recordsPerLog: config.recordsPerLog || 2000,
                 enabled: true,
               },
             ],
@@ -110,7 +144,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 id: 'alarms_log',
                 name: 'Alarms_log',
                 entriesPerDay: 50,
-                recordsPerLog: 10000,
+                recordsPerLog: 1000,
                 enabled: true,
               },
             ],
@@ -121,7 +155,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
     const alarmTagSummaryByLog = useMemo(() => {
       const map: Record<string, { tagCount: number; eventsPerDay: number }> = {};
       alarmTags.forEach((at) => {
-        const targetId = at.alarmLogId || alarmLogs[0]?.id || 'alarms_log';
+        const targetId = resolveLogId(at.alarmLogId, alarmLogs) ?? 'alarms_log';
         if (!map[targetId]) map[targetId] = { tagCount: 0, eventsPerDay: 0 };
         const qty = Math.max(1, at.count || 1);
         map[targetId].tagCount += qty;
@@ -134,32 +168,76 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
       config.deviceModel || (config.deviceType === 'rt_advanced' ? 'rt_advanced' : 'comfort_panel');
     const isPcRt = currentModel === 'rt_advanced';
     const maxRecords = result.modelMaxRecordsPerLog;
+    const specs = useMemo(
+      () => getComfortModelSpecs(config.deviceModel, config.deviceType),
+      [config.deviceModel, config.deviceType]
+    );
 
     const handleModelChange = (model: ComfortDeviceModel) => {
       const nextIsPc = model === 'rt_advanced';
-      const cap = model === 'ktp400_comfort' ? 10000 : model === 'comfort_panel' ? 50000 : 500000;
-      const defaultRec = model === 'ktp400_comfort' ? 10000 : model === 'comfort_panel' ? 50000 : 250000;
+      const nextSpecs = getComfortModelSpecs(model, nextIsPc ? 'rt_advanced' : 'comfort_panel');
+      const refit = <T extends { recordsPerLog: number }>(log: T): T =>
+        log.recordsPerLog === specs.defaultRecordsPerSegment || log.recordsPerLog > nextSpecs.maxRecordsPerLog
+          ? { ...log, recordsPerLog: nextSpecs.defaultRecordsPerSegment }
+          : log;
       setConfig((prev) => {
-        const nextRec = Math.min(prev.recordsPerLog || defaultRec, cap);
         const nextGb = nextIsPc
           ? Math.max(prev.storageSizeGb || 256, 128)
           : prev.storageMedium === 'ssd_custom'
             ? 2
             : prev.storageSizeGb || 2;
-        return {
+        return refit({
           ...prev,
           deviceModel: model,
           deviceType: nextIsPc ? 'rt_advanced' : 'comfort_panel',
-          recordsPerLog: nextRec,
-          dataLogs: (prev.dataLogs || dataLogs).map((dl) => ({
-            ...dl,
-            recordsPerLog: Math.min(dl.recordsPerLog, cap),
-          })),
-          storageMedium: nextIsPc ? 'ssd_custom' : prev.storageMedium === 'ssd_custom' ? 'sd_2g' : prev.storageMedium || 'sd_2g',
+          dataLogs: (prev.dataLogs || dataLogs).map(refit),
+          storageMedium: nextIsPc
+            ? 'ssd_custom'
+            : prev.storageMedium === 'ssd_custom'
+              ? 'sd_2g'
+              : prev.storageMedium || 'sd_2g',
           storageSizeGb: nextGb,
           storageMediumMb: nextGb * 1024,
-        };
+          nandClass: undefined,
+        });
       });
+    };
+
+    const handleSplitLogs = () => {
+      const split = splitOverflowingLogs({
+        tags,
+        dataLogs,
+        items: result.logItems,
+        maxRecordsPerLog: specs.maxRecordsPerLog,
+        maxLogs: specs.maxLogs,
+        maxTotalSegments: specs.maxTotalSegments,
+      });
+      if (!split.ok) {
+        const locale = lang === 'ru' ? 'ru-RU' : 'en-US';
+        const cycle = split.minCycleSec.toLocaleString(locale);
+        const needed = split.logsNeeded.toLocaleString(locale);
+        onShowToast(
+          split.reason === 'tag_too_fast'
+            ? lang === 'ru'
+              ? `Разделить нельзя: есть тег, который не помещается даже в отдельный журнал. Нужен цикл от ${cycle} с или меньший срок хранения.`
+              : `Cannot split: one tag does not fit even into a log of its own. Use a cycle of at least ${cycle} s or a shorter retention.`
+            : lang === 'ru'
+              ? `Разделить нельзя: нужно не меньше ${needed} журналов, а устройство допускает ${specs.maxLogs} вместе с тревогами.`
+              : `Cannot split: at least ${needed} logs are needed, the device allows ${specs.maxLogs} including alarm logs.`,
+          'error'
+        );
+        return;
+      }
+      onApply(
+        (project) => ({
+          ...project,
+          comfortTags: split.tags,
+          comfortConfig: { ...project.comfortConfig, dataLogs: split.dataLogs },
+        }),
+        lang === 'ru'
+          ? `Теги распределены, журналов данных теперь ${split.dataLogs.length}`
+          : `Tags distributed over ${split.dataLogs.length} data logs`
+      );
     };
 
     const handleGlobalRecordsChange = (val: number) => {
@@ -173,7 +251,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
     };
 
     const handleResetOverrides = () => {
-      setConfig((prev) => ({
+      applyConfig((prev) => ({
         ...prev,
         dataLogs: (prev.dataLogs || dataLogs).map((dl) => ({
           ...dl,
@@ -185,14 +263,10 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           ...al,
           retentionDays: undefined,
         })),
-      }));
-      onShowToast?.(
-        lang === 'ru'
+      }), lang === 'ru'
           ? 'Журналы синхронизированы с глобальными параметрами'
           : 'Logs synced to global parameters',
-        'info',
-        onUndo
-      );
+        'info');
     };
 
     const handleUpdateTag = useCallback(
@@ -204,30 +278,29 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
 
     const handleDeleteTag = useCallback(
       (id: string) => {
-        setTags((prev) => prev.filter((tag) => tag.id !== id));
-        onShowToast?.(lang === 'ru' ? 'Тег удален' : 'Tag removed', 'info', onUndo);
+        applyTags((prev) => prev.filter((tag) => tag.id !== id), lang === 'ru' ? 'Тег удалён' : 'Tag removed', 'info');
       },
-      [setTags, onShowToast, lang, onUndo]
+      [applyTags, lang]
     );
 
     const handleAddTag = () => {
-      setTags((prev) => [
+      applyTags((prev) => [
         ...prev,
         {
           id: createId('ct'),
-          description: `Comfort_Tag_${prev.length + 1}`,
+          name: `Comfort_Tag_${prev.length + 1}`,
+          description: '',
           mode: 'cyclic',
-          cycleSec: 2,
+          cycleSec: 60,
           count: 1,
           dataType: 'Real',
           dataLogId: dataLogs[0]?.id,
         },
-      ]);
-      onShowToast?.(lang === 'ru' ? 'Тег добавлен' : 'Tag added', 'success');
+      ], lang === 'ru' ? 'Тег добавлен' : 'Tag added', 'success');
     };
 
     const handleAddSingleAlarm = () => {
-      setConfig((prev) => ({
+      applyConfig((prev) => ({
         ...prev,
         alarmTags: [
           ...(prev.alarmTags || []),
@@ -241,8 +314,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
             alarmLogId: alarmLogs[0]?.id || 'alarms_log',
           },
         ],
-      }));
-      onShowToast?.(lang === 'ru' ? 'Сигнал тревоги добавлен' : 'Alarm signal added', 'success');
+      }), lang === 'ru' ? 'Сигнал тревоги добавлен' : 'Alarm signal added', 'success');
     };
 
     const handleBulkAdd = (params: {
@@ -254,54 +326,55 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
       asGroup?: boolean;
     }) => {
       const safeCycle = Math.max(1, params.cycleSec);
-      const defaultLogId = dataLogs[0]?.id;
-      if (params.asGroup !== false) {
-        setTags((prev) => [
-          ...prev,
-          {
-            id: createId('ct'),
-            description: `${params.prefix} (${params.count}x)`,
-            mode: params.mode,
-            cycleSec: safeCycle,
-            count: params.count,
-            dataType: params.dataType || 'Real',
-            dataLogId: defaultLogId,
-          },
-        ]);
-      } else {
-        const limit = Math.min(params.count, 500);
-        const batch: ComfortTag[] = Array.from({ length: limit }, (_, idx) => ({
-          id: createId('ct'),
-          description: `${params.prefix}${idx + 1}`,
-          mode: params.mode,
-          cycleSec: safeCycle,
-          count: 1,
-          dataType: params.dataType || 'Real',
-          dataLogId: defaultLogId,
-        }));
-        setTags((prev) => [...prev, ...batch]);
-      }
-      onShowToast?.(
-        lang === 'ru' ? `Добавлено тегов: ${params.count}` : `Added ${params.count} tags`,
-        'success',
-        onUndo
+      const rows = buildBulkRows<ComfortTag>(params, ({ name, count }) => ({
+        id: createId('ct'),
+        name,
+        description: '',
+        mode: params.mode,
+        cycleSec: safeCycle,
+        entriesPerSec: params.mode === 'onchange' ? DEFAULT_ONCHANGE_RATE : undefined,
+        count,
+        dataType: params.dataType || 'Real',
+        dataLogId: dataLogs[0]?.id,
+      }));
+      const added = rows.reduce((sum, row) => sum + row.count, 0);
+      applyTags(
+        (prev) => [...prev, ...rows],
+        lang === 'ru' ? `Добавлено тегов: ${added}` : `Added ${added} tags`
       );
     };
 
     const handleImportTags = (parsed: ParsedTagItem[], mode: 'append' | 'replace') => {
-      const defaultLogId = dataLogs[0]?.id;
-      const converted = convertToComfortTags(parsed).map((tag) => ({
+      const { logs, created, logIds } = resolveImportedLogs<ComfortDataLogConfig>(
+        parsed,
+        dataLogs,
+        (name) => ({
+          id: createId('cdl'),
+          name,
+          recordsPerLog: specs.defaultRecordsPerSegment,
+          enabled: true,
+        }),
+        specs.maxLogs
+      );
+      const converted = convertToComfortTags(parsed).map((tag, index) => ({
         ...tag,
-        dataLogId: tag.dataLogId || defaultLogId,
+        dataLogId: logIds[index],
       }));
-      setTags((prev) => (mode === 'replace' ? converted : [...prev, ...converted]));
-      onShowToast?.(t.importToastSuccess.replace('{n}', String(converted.length)), 'success', onUndo);
+      onApply(
+        (project) => ({
+          ...project,
+          comfortTags: mode === 'replace' ? converted : [...project.comfortTags, ...converted],
+          comfortConfig:
+            created.length > 0 ? { ...project.comfortConfig, dataLogs: logs } : project.comfortConfig,
+        }),
+        importToast(converted.length, created, lang)
+      );
     };
 
     const filteredTags = useMemo(() => {
       return tags.filter((tag) => {
         if (modeFilter !== 'all' && tag.mode !== modeFilter) return false;
-        if (logFilter !== 'all' && (tag.dataLogId || dataLogs[0]?.id) !== logFilter) return false;
+        if (logFilter !== 'all' && resolveLogId(tag.dataLogId, dataLogs) !== logFilter) return false;
         return true;
       });
     }, [tags, modeFilter, logFilter, dataLogs]);
@@ -309,23 +382,22 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
     const columns: TagDataTableColumn<ComfortTag>[] = useMemo(
       () => [
         {
-          key: 'description',
-          header: lang === 'ru' ? 'Имя / Описание тега' : 'Tag Name / Description',
-          widthClass: 'min-w-[170px]',
+          key: 'identity',
+          header: lang === 'ru' ? 'Имя и описание тега' : 'Tag name and description',
+          widthClass: 'min-w-[180px]',
           render: (tag) => (
-            <input
-              type="text"
-              value={tag.description}
-              onChange={(e) => handleUpdateTag(tag.id, { description: e.target.value })}
-              aria-label={lang === 'ru' ? 'Описание тега' : 'Tag description'}
-              className="w-full min-h-[34px] px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
+            <TagIdentityCell
+              lang={lang}
+              name={tag.name}
+              description={tag.description}
+              onChange={(patch) => handleUpdateTag(tag.id, patch)}
             />
           ),
         },
         {
           key: 'dataType',
           header: lang === 'ru' ? 'Тип' : 'Type',
-          widthClass: 'w-24',
+          widthClass: 'w-24 min-w-[92px]',
           render: (tag) => (
             <select
               value={tag.dataType || 'Real'}
@@ -344,7 +416,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
         {
           key: 'mode',
           header: lang === 'ru' ? 'Режим' : 'Mode',
-          widthClass: 'w-32',
+          widthClass: 'w-32 min-w-[124px]',
           render: (tag) => (
             <select
               value={tag.mode}
@@ -359,23 +431,33 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
         },
         {
           key: 'cycle',
-          header: lang === 'ru' ? 'Цикл (с)' : 'Cycle (s)',
-          widthClass: 'w-24',
-          render: (tag) => (
-            <NumericInput
-              compact
-              ariaLabel={lang === 'ru' ? 'Цикл опроса в секундах' : 'Cycle in seconds'}
-              value={tag.cycleSec}
-              min={0.5}
-              unit="s"
-              onChange={(val) => handleUpdateTag(tag.id, { cycleSec: val })}
-            />
-          ),
+          header: lang === 'ru' ? 'Цикл / Частота' : 'Cycle / Rate',
+          widthClass: 'w-28 min-w-[108px]',
+          render: (tag) =>
+            tag.mode === 'cyclic' ? (
+              <NumericInput
+                compact
+                ariaLabel={lang === 'ru' ? 'Цикл архивации в секундах' : 'Logging cycle in seconds'}
+                value={tag.cycleSec}
+                min={1}
+                unit="s"
+                onChange={(val) => handleUpdateTag(tag.id, { cycleSec: val })}
+              />
+            ) : (
+              <NumericInput
+                compact
+                ariaLabel={lang === 'ru' ? 'Изменений в секунду' : 'Changes per second'}
+                value={tag.entriesPerSec ?? DEFAULT_ONCHANGE_RATE}
+                min={0}
+                unit="/s"
+                onChange={(val) => handleUpdateTag(tag.id, { entriesPerSec: val })}
+              />
+            ),
         },
         {
           key: 'count',
           header: lang === 'ru' ? 'Кол-во' : 'Qty',
-          widthClass: 'w-20',
+          widthClass: 'w-20 min-w-[72px]',
           render: (tag) => (
             <NumericInput
               compact
@@ -390,10 +472,10 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
         {
           key: 'log',
           header: lang === 'ru' ? 'Журнал' : 'Data Log',
-          widthClass: 'w-32',
+          widthClass: 'w-32 min-w-[124px]',
           render: (tag) => (
             <select
-              value={tag.dataLogId || dataLogs[0]?.id || ''}
+              value={resolveLogId(tag.dataLogId, dataLogs) ?? ''}
               onChange={(e) => handleUpdateTag(tag.id, { dataLogId: e.target.value })}
               aria-label={lang === 'ru' ? 'Журнал данных' : 'Data log'}
               className="w-full min-h-[34px] px-1.5 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-800 dark:text-slate-200"
@@ -409,10 +491,10 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
         {
           key: 'impact',
           header: lang === 'ru' ? 'Вклад' : 'Impact',
-          widthClass: 'w-28',
+          widthClass: 'w-28 whitespace-nowrap',
           align: 'right',
           render: (tag) => {
-            const logObj = dataLogs.find((dl) => dl.id === (tag.dataLogId || dataLogs[0]?.id));
+            const logObj = dataLogs.find((dl) => dl.id === resolveLogId(tag.dataLogId, dataLogs));
             const m = estimateComfortTagRowMetrics(
               tag,
               logObj?.format || config.format,
@@ -424,7 +506,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                   {formatCompactSize(m.totalMb)}
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                  {m.ratePerSec.toFixed(1)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
+                  {formatRate(m.ratePerSec)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
                 </div>
               </div>
             );
@@ -439,7 +521,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
             <button
               type="button"
               onClick={() => handleDeleteTag(tag.id)}
-              aria-label={lang === 'ru' ? `Удалить ${tag.description}` : `Delete ${tag.description}`}
+              aria-label={lang === 'ru' ? `Удалить ${tag.name || tag.description}` : `Delete ${tag.name || tag.description}`}
               className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 cursor-pointer"
             >
               <Trash2 className="w-4 h-4" aria-hidden="true" />
@@ -451,10 +533,11 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
     );
 
     const storageGb = config.storageSizeGb || Math.max(0.5, (config.storageMediumMb || 2048) / 1024);
-    const primaryFootprint =
-      result.totalStorageUsedGb >= 1
-        ? `${result.totalStorageUsedGb.toFixed(2)} GB`
-        : `${result.totalStorageUsedMb.toFixed(1)} MB`;
+    const primaryFootprint = formatCompactSize(result.totalStorageUsedMb);
+    const actualRetention = formatRetention(result.minActualRetentionDays, lang);
+    const canSplitLogs = result.logItems.some(
+      (l) => l.category === 'data' && l.enabled && l.retentionLimited
+    );
 
     const activeLogItems = useMemo(
       () => result.logItems.filter((l) => l.enabled),
@@ -464,22 +547,6 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
       () => (selectedKpiLogId === 'all' ? null : activeLogItems.find((l) => l.id === selectedKpiLogId) || null),
       [selectedKpiLogId, activeLogItems]
     );
-
-    const maxFitDays = useMemo(
-      () =>
-        estimateMaxRetentionDays(
-          storageGb,
-          result.totalStorageUsedGb,
-          config.retentionDays
-        ),
-      [storageGb, result.totalStorageUsedGb, config.retentionDays]
-    );
-
-    const minActualRetention = useMemo(() => {
-      const enabled = result.logItems.filter((l) => l.enabled && l.entriesPerDay > 0);
-      if (enabled.length === 0) return config.retentionDays;
-      return Math.min(...enabled.map((l) => l.actualRetentionDays));
-    }, [result.logItems, config.retentionDays]);
 
     const breakdownSlices = useMemo(
       () => [
@@ -516,6 +583,9 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           : 'N/A (PC)'
       : `~${result.estimatedFlashLifeYears.toFixed(1)} ${lang === 'ru' ? 'лет' : 'yrs'}`;
 
+    // Directly below the main figure: at the end of the panel a remark would be out of sight
+    const issuesPanel = <WarningsPanel issues={result.issues} lang={lang} />;
+
     const kpiRail = (
       <>
         {activeLogItems.length > 1 && (
@@ -539,7 +609,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
               </option>
               {activeLogItems.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.name} ({l.recommendedLogFiles} f)
+                  {l.name} ({l.recommendedLogFiles})
                 </option>
               ))}
             </select>
@@ -552,10 +622,11 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
               lang={lang}
               label={`${focusedLog.name} (${focusedLog.format.toUpperCase()})`}
               value={formatCompactSize(focusedLog.totalLogMb)}
-              sublabel={`${focusedLog.recommendedLogFiles} ${lang === 'ru' ? 'файл.' : 'files'} × ${focusedLog.fileSizeMb.toFixed(1)} MB`}
-              status={focusedLog.exceededRecordsLimit ? 'critical' : 'safe'}
+              sublabel={`${focusedLog.recommendedLogFiles} ${lang === 'ru' ? 'файл.' : 'files'} × ${formatCompactSize(focusedLog.fileSizeMb)}`}
+              status={focusedLog.exceededRecordsLimit || focusedLog.retentionLimited ? 'critical' : 'safe'}
               copyText={String(focusedLog.recommendedLogFiles)}
             />
+            {issuesPanel}
             <KpiStatGrid
               items={[
                 {
@@ -569,11 +640,12 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 },
                 {
                   label: lang === 'ru' ? 'Размер 1 файла' : 'Single file size',
-                  value: `${focusedLog.fileSizeMb.toFixed(1)} MB`,
+                  value: `${formatCompactSize(focusedLog.fileSizeMb)}`,
                 },
                 {
                   label: lang === 'ru' ? 'Факт. глубина' : 'Actual retention',
-                  value: `${focusedLog.actualRetentionDays.toFixed(1)} ${lang === 'ru' ? 'дн' : 'd'}`,
+                  value: formatRetention(focusedLog.actualRetentionDays, lang),
+                  tone: focusedLog.retentionLimited ? 'critical' : 'default',
                 },
               ]}
             />
@@ -584,22 +656,11 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
               lang={lang}
               label={lang === 'ru' ? 'Суммарный объем архивов (RDB/CSV)' : 'Total Archive Footprint (RDB/CSV)'}
               value={primaryFootprint}
-              sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${storageGb} GB · ${formatPlural(result.totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}${
-                maxFitDays
-                  ? lang === 'ru'
-                    ? ` · макс. ~${maxFitDays} дн.`
-                    : ` · fits ~${maxFitDays} d`
-                  : ''
-              }`}
-              status={
-                result.storageOccupancyPct > 90 || result.totalSegmentsAcrossAllLogs > result.maxAllowedTotalSegments
-                  ? 'critical'
-                  : result.warnings.length > 0
-                    ? 'warning'
-                    : 'safe'
-              }
+              sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${storageGb} GB · ${formatPlural(result.totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}`}
+              status={statusFromIssues(result.issues)}
               copyText={primaryFootprint}
             />
+            {issuesPanel}
 
             {activeLogItems.length > 0 && (
               <div className="workbench-panel p-3 space-y-1.5">
@@ -622,7 +683,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                       </span>
                       <span className="font-mono num-tabular shrink-0 flex items-center gap-1.5">
                         <span className="text-[#00646E] dark:text-[#22C4D6] font-semibold">
-                          {item.recommendedLogFiles} f
+                          {item.recommendedLogFiles}
                         </span>
                         <span className="text-slate-400">/</span>
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
@@ -644,12 +705,12 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 },
                 {
                   label: lang === 'ru' ? 'Размер 1 файла' : 'Single File Size',
-                  value: `${result.fileSizeMb.toFixed(1)} MB`,
+                  value: formatCompactSize(result.fileSizeMb),
                 },
                 {
                   label: lang === 'ru' ? 'Факт. глубина хранения' : 'Effective Retention',
-                  value: `${minActualRetention.toFixed(1)} ${lang === 'ru' ? 'дн' : 'd'}`,
-                  tone: minActualRetention < config.retentionDays * 0.9 ? 'warning' : 'default',
+                  value: actualRetention,
+                  tone: result.retentionLimited ? 'critical' : 'default',
                 },
                 {
                   label: lang === 'ru' ? 'Ресурс Flash' : 'Flash Lifespan',
@@ -663,9 +724,8 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
 
         <TrafficGauge
           rate={result.entriesPerSec}
-          maxRate={isPcRt ? 500 : 120}
-          warnThreshold={isPcRt ? 200 : 40}
-          critThreshold={isPcRt ? 350 : 80}
+          warnThreshold={result.maxRateWarn}
+          critThreshold={result.maxRateCrit}
           lang={lang}
         />
 
@@ -685,7 +745,6 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
 
         <Isa18StatusCard assessment={result.isa18AlarmAssessment} lang={lang} />
         <NetworkBandwidthCard network={result.network} lang={lang} />
-        <WarningsPanel warnings={result.warnings} lang={lang} />
       </>
     );
 
@@ -696,8 +755,8 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           kpiRail={kpiRail}
           mobileSummaryPrimaryLabel={lang === 'ru' ? 'Объем архива' : 'Archive Size'}
           mobileSummaryPrimaryValue={primaryFootprint}
-          mobileSummarySecondaryLabel={lang === 'ru' ? 'Сегментов' : 'Segments'}
-          mobileSummarySecondaryValue={`${result.totalSegmentsAcrossAllLogs}/${result.maxAllowedTotalSegments}`}
+          mobileSummarySecondaryLabel={lang === 'ru' ? 'Реально хранится' : 'Really kept'}
+          mobileSummarySecondaryValue={actualRetention}
           warningCount={result.warnings.length}
         >
           {/* 1. Hardware Model & Format Config */}
@@ -711,8 +770,8 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
               </div>
               <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
                 {lang === 'ru'
-                  ? `Лимит файла: ${maxRecords.toLocaleString('ru-RU')} зап.`
-                  : `Limit: ${maxRecords.toLocaleString('en-US')} rec/log`}
+                  ? `Лимит журнала с сегментами: ${maxRecords.toLocaleString('ru-RU')} зап.`
+                  : `Limit per log with segments: ${maxRecords.toLocaleString('en-US')} rec`}
               </span>
             </div>
 
@@ -730,9 +789,11 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                   onChange={(e) => handleModelChange(e.target.value as ComfortDeviceModel)}
                   className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
                 >
-                  <option value="ktp400_comfort">KTP400 Comfort (10,000 rec/log)</option>
-                  <option value="comfort_panel">TP/KP700-2200 Comfort (50,000 rec/log)</option>
-                  <option value="rt_advanced">WinCC RT Advanced PC (500,000 rec/log)</option>
+                  {COMFORT_MODEL_OPTIONS.map((model) => (
+                    <option key={model.value} value={model.value}>
+                      {model.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -751,8 +812,8 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                   }
                   className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
                 >
-                  <option value="rdb">RDB (Binary, recommended)</option>
-                  <option value="csv">CSV (ASCII text)</option>
+                  <option value="rdb">{lang === 'ru' ? 'RDB (двоичный, компактнее)' : 'RDB (binary, more compact)'}</option>
+                  <option value="csv">{lang === 'ru' ? 'CSV (текст)' : 'CSV (text)'}</option>
                 </select>
               </div>
 
@@ -815,7 +876,12 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
 
               <NumericInput
                 id="comfort-records-per-log"
-                label={lang === 'ru' ? 'Записей в 1 файле (Data records per log)' : 'Data records per log'}
+                label={lang === 'ru' ? 'Записей в сегменте (Data records per log)' : 'Records per segment (Data records per log)'}
+                helperText={
+                  lang === 'ru'
+                    ? `Записей × сегментов не больше ${maxRecords.toLocaleString('ru-RU')}`
+                    : `Records × segments at most ${maxRecords.toLocaleString('en-US')}`
+                }
                 value={config.recordsPerLog}
                 min={100}
                 max={maxRecords}
@@ -828,6 +894,24 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 onChange={handleGlobalRecordsChange}
               />
             </div>
+
+            {canSplitLogs && (
+              <div className="p-3 rounded-lg border border-red-300 dark:border-red-800/70 bg-red-50 dark:bg-red-950/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs leading-relaxed text-red-900 dark:text-red-200">
+                  {lang === 'ru'
+                    ? `Вместо ${config.retentionDays} дн сохранится ${actualRetention}: журнал упирается в лимит записей. Можно распределить теги по нескольким журналам.`
+                    : `Only ${actualRetention} will be kept instead of ${config.retentionDays} d: a log hits the record limit. The tags can be distributed over several logs.`}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleSplitLogs}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#00646E] hover:bg-[#004F57] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Split className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'ru' ? 'Разделить на журналы' : 'Split into logs'}</span>
+                </button>
+              </div>
+            )}
           </section>
 
           {/* 2. Per-Log TIA Specification Table */}
@@ -838,7 +922,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
             storageOccupancyPct={result.storageOccupancyPct}
             totalSegmentsAcrossAllLogs={result.totalSegmentsAcrossAllLogs}
             maxAllowedTotalSegments={result.maxAllowedTotalSegments}
-            onCopyToast={() => onShowToast?.(t.toastCopied, 'success')}
+            onCopyToast={() => onShowToast(t.toastCopied, 'success')}
           />
 
           {/* 3. Storage Medium */}
@@ -848,8 +932,8 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
             isPcRt={isPcRt}
             storageMedium={config.storageMedium || (isPcRt ? 'ssd_custom' : 'sd_2g')}
             storageSizeGb={storageGb}
-            nandClass={config.nandClass || 'slc'}
-            onChangeMedium={(medium, defaultSizeGb, defaultNand) =>
+            nandClass={getEffectiveNandClass(config.storageMedium, config.nandClass)}
+            onChangeMedium={(medium, defaultSizeGb) =>
               setConfig((prev) => {
                 const nextGb = defaultSizeGb ?? storageGb;
                 return {
@@ -857,7 +941,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                   storageMedium: medium,
                   storageSizeGb: nextGb,
                   storageMediumMb: Math.round(nextGb * 1024),
-                  nandClass: defaultNand ?? prev.nandClass,
+                  nandClass: undefined,
                 };
               })
             }
@@ -880,11 +964,11 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
             alarmTagSummaryByLog={alarmTagSummaryByLog}
             defaultRetentionDays={config.retentionDays}
             defaultRecordsPerLog={config.recordsPerLog}
-            defaultFormat={config.format}
+            defaultAlarmRecords={Math.floor(specs.defaultRecordsPerSegment / 2)}
             defaultMethod={config.logMethod}
             maxModelRecords={maxRecords}
             includeAudit={Boolean(config.includeAudit)}
-            auditEntriesPerDay={config.auditEntriesPerDay || 50}
+            auditEntriesPerDay={config.auditEntriesPerDay ?? 50}
             onChangeDataLogs={(next) => setConfig((prev) => ({ ...prev, dataLogs: next }))}
             onChangeAlarmLogs={(next) => setConfig((prev) => ({ ...prev, alarmLogs: next }))}
             onChangeAudit={(include, entries) =>
@@ -965,12 +1049,12 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                           { ...opts, gmpRelevant: Boolean(config.includeAudit) }
                         );
                         downloadXlsxFile(bytes, 'TIA_Comfort_Logging_Tags.xlsx');
-                        onShowToast?.(t.toastExportXlsx, 'success');
+                        onShowToast(t.toastExportXlsx, 'success');
                       }}
                       onExportCsv={() => {
                         const csv = generateTiaPortalCsv('comfort', tags, dataLogs[0]?.name || 'Data_Log_1', dataLogs);
                         downloadFile(csv, 'TIA_Comfort_Logging_Tags.csv');
-                        onShowToast?.(t.toastExportCsv, 'success');
+                        onShowToast(t.toastExportCsv, 'success');
                       }}
                     />
                     {tags.length > 0 && (
@@ -1009,12 +1093,12 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                           platform: 'comfort',
                         });
                         downloadXlsxFile(bytes, 'TIA_Comfort_Alarm_Tags.xlsx');
-                        onShowToast?.(t.toastExportXlsx, 'success');
+                        onShowToast(t.toastExportXlsx, 'success');
                       }}
                       onExportCsv={() => {
                         const csv = generateTiaPortalAlarmCsv(alarmTags, alarmLogs);
                         downloadFile(csv, 'TIA_Comfort_Alarm_Tags.csv');
-                        onShowToast?.(t.toastExportCsv, 'success');
+                        onShowToast(t.toastExportCsv, 'success');
                       }}
                     />
                     {alarmTags.length > 0 && (
@@ -1036,6 +1120,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 lang={lang}
                 items={filteredTags}
                 columns={columns}
+                rowHeight={TAG_ROW_HEIGHT}
                 getSearchText={(tag) => `${tag.description} ${tag.name || ''} ${tag.dataType || 'Real'}`}
                 emptyMessage={lang === 'ru' ? 'Список тегов Comfort пуст.' : 'No Comfort logging tags yet.'}
                 filters={[
@@ -1088,149 +1173,30 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 }}
                 onBulkDelete={(ids) => {
                   const idSet = new Set(ids);
-                  setTags((prev) => prev.filter((tag) => !idSet.has(tag.id)));
-                  onShowToast?.(
-                    lang === 'ru' ? `Удалено строк: ${ids.length}` : `Deleted ${ids.length} rows`,
-                    'info',
-                    onUndo
-                  );
+                  applyTags((prev) => prev.filter((tag) => !idSet.has(tag.id)), lang === 'ru' ? `Удалено строк: ${ids.length}` : `Deleted ${ids.length} rows`,
+                    'info');
                 }}
               />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs min-w-[600px]">
-                  <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
-                    <tr>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Сигнал тревоги' : 'Alarm Signal'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Класс' : 'Class'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Соб./сут' : 'Events/day'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Кол-во' : 'Qty'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Журнал' : 'Alarm Log'}</th>
-                      <th scope="col" className="px-3 py-2.5" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {alarmTags.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-600 dark:text-slate-400">
-                          {lang === 'ru' ? 'Детальные сигналы тревог не заданы.' : 'No detailed alarm signals added.'}
-                        </td>
-                      </tr>
-                    ) : (
-                      alarmTags.map((at) => (
-                        <tr key={at.id}>
-                          <td className="px-3 py-2 min-w-[160px]">
-                            <input
-                              type="text"
-                              value={at.name}
-                              aria-label={lang === 'ru' ? 'Имя тревоги' : 'Alarm name'}
-                              onChange={(e) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, name: e.target.value } : item
-                                  ),
-                                }))
-                              }
-                              className="w-full min-h-[34px] px-2 py-1 font-mono text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
-                            />
-                          </td>
-                          <td className="px-3 py-2 w-28">
-                            <select
-                              value={at.alarmClass || 'Alarm'}
-                              aria-label={lang === 'ru' ? 'Класс тревоги' : 'Alarm class'}
-                              onChange={(e) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id
-                                      ? { ...item, alarmClass: e.target.value as ComfortAlarmTag['alarmClass'] }
-                                      : item
-                                  ),
-                                }))
-                              }
-                              className="w-full min-h-[34px] px-1.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524]"
-                            >
-                              <option value="Alarm">Alarm</option>
-                              <option value="Warning">Warning</option>
-                              <option value="Event">Event</option>
-                            </select>
-                          </td>
-                          <td className="px-3 py-2 w-24">
-                            <NumericInput
-                              compact
-                              ariaLabel={lang === 'ru' ? 'Событий в сутки' : 'Events per day'}
-                              value={at.eventsPerDay}
-                              min={0}
-                              onChange={(val) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, eventsPerDay: val } : item
-                                  ),
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="px-3 py-2 w-20">
-                            <NumericInput
-                              compact
-                              ariaLabel={lang === 'ru' ? 'Количество' : 'Quantity'}
-                              value={at.count || 1}
-                              min={1}
-                              integer
-                              onChange={(val) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, count: val } : item
-                                  ),
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="px-3 py-2 w-36">
-                            <select
-                              value={at.alarmLogId || alarmLogs[0]?.id || ''}
-                              aria-label={lang === 'ru' ? 'Журнал тревог' : 'Alarm log'}
-                              onChange={(e) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, alarmLogId: e.target.value } : item
-                                  ),
-                                }))
-                              }
-                              className="w-full min-h-[34px] px-1.5 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524]"
-                            >
-                              {alarmLogs.map((al) => (
-                                <option key={al.id} value={al.id}>
-                                  {al.name}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).filter((item) => item.id !== at.id),
-                                }))
-                              }
-                              aria-label={lang === 'ru' ? `Удалить ${at.name}` : `Delete ${at.name}`}
-                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 dark:text-slate-300 hover:text-red-700 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <AlarmSignalsTable<ComfortAlarmTag>
+                lang={lang}
+                alarms={alarmTags}
+                alarmLogs={alarmLogs}
+                emptyMessage={lang === 'ru' ? 'Отдельные сигналы тревог не заданы.' : 'No individual alarms defined.'}
+                onChange={(updater) =>
+                  setConfig((prev) => ({ ...prev, alarmTags: updater(prev.alarmTags || []) }))
+                }
+                onDelete={(id) =>
+                  applyConfig(
+                    (prev) => ({
+                      ...prev,
+                      alarmTags: (prev.alarmTags || []).filter((item) => item.id !== id),
+                    }),
+                    lang === 'ru' ? 'Тревога удалена' : 'Alarm removed',
+                    'info'
+                  )
+                }
+              />
             )}
           </section>
         </WorkbenchLayout>
@@ -1249,13 +1215,13 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           lang={lang}
           tab="comfort"
           onAdd={(params) => {
-            setConfig((prev) => ({
+            applyConfig((prev) => ({
               ...prev,
               alarmTags: [
                 ...(prev.alarmTags || []),
                 {
                   id: createId('cat'),
-                  name: `${params.prefix} (${params.count}x)`,
+                  name: params.prefix.replace(/_+$/, '') || params.prefix,
                   alarmClass: params.alarmClass,
                   triggerType: params.triggerType,
                   eventsPerDay: params.eventsPerDay,
@@ -1263,12 +1229,8 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                   alarmLogId: params.alarmLogId,
                 },
               ],
-            }));
-            onShowToast?.(
-              lang === 'ru' ? `Добавлено тревог: ${params.count}` : `Added ${params.count} alarms`,
-              'success',
-              onUndo
-            );
+            }), lang === 'ru' ? `Добавлено тревог: ${params.count}` : `Added ${params.count} alarms`,
+              'success');
           }}
         />
         <ImportTagsModal
@@ -1299,11 +1261,9 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           cancelLabel={t.btnCancel}
           onConfirm={() => {
             if (confirmState.kind === 'clear_tags') {
-              setTags([]);
-              onShowToast?.(lang === 'ru' ? 'Теги очищены' : 'Tags cleared', 'info', onUndo);
+              applyTags(() => [], lang === 'ru' ? 'Теги очищены' : 'Tags cleared', 'info');
             } else {
-              setConfig((prev) => ({ ...prev, alarmTags: [] }));
-              onShowToast?.(lang === 'ru' ? 'Тревоги очищены' : 'Alarms cleared', 'info', onUndo);
+              applyConfig((prev) => ({ ...prev, alarmTags: [] }), lang === 'ru' ? 'Тревоги очищены' : 'Alarms cleared', 'info');
             }
           }}
         />

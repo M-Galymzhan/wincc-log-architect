@@ -4,16 +4,18 @@ import {
   ProfessionalResult,
   Language,
   CalculatedSqlArchiveItem,
-  Isa18AlarmAssessment,
   TagDataType,
 } from '../types';
 import { calculateProfessionalNetwork } from './networkEngine';
+import { safeCount, safeFinite } from './common';
+import { isProFastTag, proLoggingRate, tagCount } from './loggingRates';
+import { assessIsa18 } from './isa18';
+import { IssueCollector } from './warnings';
+import { PRO_ALARM_ENTRY_BYTES, getSqlDatabaseLimitGb } from './siemensLimits';
 
-const MAX_ATTACHED_SQL_SEGMENTS = 200;
-
-function safeFinite(val: number | undefined, fallback: number): number {
-  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
-}
+/** Attached segments that keep SQL Server responsive (SIOS 34473263). */
+export const MAX_ATTACHED_SQL_SEGMENTS = 200;
+const PRO_AUDIT_ENTRY_BYTES = 500;
 
 /**
  * Siemens WinCC Professional & WinCC V7/V8 SQL Server record footprint:
@@ -89,15 +91,14 @@ export function calculateProfessional(
   let fastBytesPerSec = 0;
   let slowBytesPerSec = 0;
 
+  const sqlLimitGb = getSqlDatabaseLimitGb(config.sqlEdition);
+
   tags.forEach((tag) => {
-    const count = Math.max(0, Math.floor(safeFinite(tag.count, 0)));
+    const count = tagCount(tag);
     if (count === 0) return;
 
-    const cycle = Math.max(0.01, safeFinite(tag.cycleSec, 1));
-    const rate = (1 / cycle) * count;
-
-    // Official Siemens WinCC Professional / V7 / V8 rule: Fast <= 60s (1 min), Slow > 60s
-    const isFast = tag.archiveType ? tag.archiveType === 'fast' : cycle <= 60;
+    const rate = proLoggingRate(tag) * count;
+    const isFast = isProFastTag(tag);
     const bytesPerRec = getProDataTypeBytes(tag.dataType, isFast ? 'fast' : 'slow');
 
     if (isFast) {
@@ -122,9 +123,7 @@ export function calculateProfessional(
     if (config.alarmTags && config.alarmTags.length > 0) {
       alarmEntriesPerDay = Math.round(
         config.alarmTags.reduce((acc, at) => {
-          const ev = Math.max(0, safeFinite(at.eventsPerDay, 0));
-          const cnt = Math.max(0, Math.floor(safeFinite(at.count, 1)));
-          return acc + ev * cnt;
+          return acc + Math.max(0, safeFinite(at.eventsPerDay, 0)) * safeCount(at.count, 1);
         }, 0)
       );
       alarmsPerHour = Number((alarmEntriesPerDay / 24).toFixed(1));
@@ -159,11 +158,11 @@ export function calculateProfessional(
       : 0;
   const alarmBytesTotal =
     alarmEntriesPerDay > 0
-      ? alarmEntriesPerDay * retentionDays * 192 * factor + segmentsPerStream * perSegOverheadBytes
+      ? alarmEntriesPerDay * retentionDays * PRO_ALARM_ENTRY_BYTES * factor + segmentsPerStream * perSegOverheadBytes
       : 0;
   const auditBytesTotal =
     auditEntriesPerDay > 0
-      ? auditEntriesPerDay * retentionDays * 500 * factor + segmentsPerStream * perSegOverheadBytes
+      ? auditEntriesPerDay * retentionDays * PRO_AUDIT_ENTRY_BYTES * factor + segmentsPerStream * perSegOverheadBytes
       : 0;
 
   const gb = 1024 * 1024 * 1024;
@@ -223,7 +222,7 @@ export function calculateProfessional(
       segmentMdfGb: segMdfGb,
       segmentMdfMb: Math.round(segMdfGb * 1024),
       segmentLdfGb: segLdfGb,
-      expressSegmentExceeded: config.sqlEdition === 'express' && segMdfGb > 10,
+      expressSegmentExceeded: segMdfGb > sqlLimitGb,
       retentionDays,
       sizeGb: totalGb,
       sizeMb: Math.round(totalGb * 1024),
@@ -293,112 +292,60 @@ export function calculateProfessional(
   const maxSegmentMdfGb = Math.max(0, ...archiveItems.map((item) => item.segmentMdfGb));
   const totalAttachedSegments = archiveItems.reduce((sum, item) => sum + item.segmentCount, 0);
   const segmentLimitExceeded = totalAttachedSegments > MAX_ATTACHED_SQL_SEGMENTS;
-  // Official MS SQL Server Express limit is 10 GB PER DATABASE (.mdf segment)
-  const expressLimitExceeded =
-    config.sqlEdition === 'express' && archiveItems.some((item) => item.expressSegmentExceeded);
+  // The SQL Server Express limit applies per database, i.e. per .mdf segment
+  const expressLimitExceeded = archiveItems.some((item) => item.expressSegmentExceeded);
 
-  // ISA-18.2 / EEMUA 191 Alarm Assessment (full 4-tier model)
-  let isa18AlarmAssessment: Isa18AlarmAssessment | undefined = undefined;
-  if (config.includeAlarmLogging && alarmEntriesPerDay > 0) {
-    let status: Isa18AlarmAssessment['status'] = 'acceptable';
-    let labelRu = 'Штатная нагрузка (<6 алармов/ч)';
-    let labelEn = 'Acceptable (<6 alarms/hr)';
-    let descRu = 'Поток в пределах нормы ISA-18.2 / EEMUA 191 (< 6 алармов/час).';
-    let descEn = 'Within ISA-18.2 / EEMUA 191 target (< 6 alarms/hour).';
-
-    if (alarmsPerHour > 30) {
-      status = 'overload';
-      labelRu = 'Лавина алармов (>30/ч)';
-      labelEn = 'Alarm Flood (>30/hr)';
-      descRu = 'Превышен порог ISA-18.2 (> 30 алармов/час). Требуется рационализация и подавление дребезга.';
-      descEn = 'Exceeds ISA-18.2 Alarm Flood limit (> 30 alarms/hour). Rationalization required.';
-    } else if (alarmsPerHour > 12) {
-      status = 'demanding';
-      labelRu = 'Высокая нагрузка (12-30/ч)';
-      labelEn = 'Demanding (12-30/hr)';
-      descRu = 'Интенсивность 12-30 алармов/час. Риск перегрузки оператора при инцидентах.';
-      descEn = '12-30 alarms/hour. Risk of operator overload during upsets.';
-    } else if (alarmsPerHour > 6) {
-      status = 'manageable';
-      labelRu = 'Умеренная нагрузка (6-12/ч)';
-      labelEn = 'Manageable (6-12/hr)';
-      descRu = '6-12 алармов/час. Рекомендуется регулярный аудит дребезжащих сигналов.';
-      descEn = '6-12 alarms/hour. Periodic audit of chattering alarms recommended.';
-    }
-
-    isa18AlarmAssessment = {
-      status,
-      alarmsPerHour,
-      totalAlarmsPerDay: alarmEntriesPerDay,
-      labelRu,
-      labelEn,
-      descRu,
-      descEn,
-    };
-  }
-
-  // Warnings
-  const warnings: string[] = [];
+  const issues = new IssueCollector(lang);
 
   if (expressLimitExceeded) {
-    warnings.push(
-      lang === 'ru'
-        ? `Критично: максимальный размер одного сегмента .mdf (${maxSegmentMdfGb.toFixed(2)} GB) превышает лимит Microsoft SQL Server Express (10 GB на сегмент). Уменьшите период сегмента или перейдите на SQL Server Standard.`
-        : `Critical: largest single .mdf segment (${maxSegmentMdfGb.toFixed(2)} GB) exceeds Microsoft SQL Server Express limit (10 GB per database segment). Shorten segment period or upgrade to SQL Server Standard.`
+    issues.critical(
+      `Самый большой сегмент .mdf (${maxSegmentMdfGb.toFixed(2)} ГБ) превышает предел SQL Server Express (${sqlLimitGb} GB на базу). Сократите период сегмента или возьмите SQL Server Standard.`,
+      `The largest .mdf segment (${maxSegmentMdfGb.toFixed(2)} GB) exceeds the SQL Server Express limit (${sqlLimitGb} GB per database). Shorten the segment period or use SQL Server Standard.`
     );
-  } else if (config.sqlEdition === 'express' && maxSegmentMdfGb > 8.5) {
-    warnings.push(
-      lang === 'ru'
-        ? `Размер одного сегмента .mdf (${maxSegmentMdfGb.toFixed(2)} GB) приближается к лимиту SQL Server Express (10 GB).`
-        : `Single .mdf segment size (${maxSegmentMdfGb.toFixed(2)} GB) is approaching the 10 GB SQL Server Express ceiling.`
+  } else if (maxSegmentMdfGb > sqlLimitGb * 0.85) {
+    issues.warn(
+      `Сегмент .mdf (${maxSegmentMdfGb.toFixed(2)} ГБ) близок к пределу SQL Server Express (${sqlLimitGb} ГБ).`,
+      `The .mdf segment (${maxSegmentMdfGb.toFixed(2)} GB) is close to the SQL Server Express limit (${sqlLimitGb} GB).`
     );
   }
 
   if (segmentLimitExceeded) {
-    warnings.push(
-      lang === 'ru'
-        ? `Превышен рекомендуемый предел Siemens по числу подключённых сегментов SQL Server: ${totalAttachedSegments} (рекомендуется <= ${MAX_ATTACHED_SQL_SEGMENTS} суммарно по Fast + Slow + Alarm). Увеличьте период сегмента (неделя/месяц) или выгружайте старые сегменты в Backup.`
-        : `Exceeded Siemens recommended attached SQL segments: ${totalAttachedSegments} (recommended <= ${MAX_ATTACHED_SQL_SEGMENTS} across Fast + Slow + Alarm). Increase segment period (week/month) or move older data to cold backup.`
+    issues.critical(
+      `Подключённых сегментов SQL Server ${totalAttachedSegments}, Siemens рекомендует не больше ${MAX_ATTACHED_SQL_SEGMENTS}. Увеличьте период сегмента или выгружайте старые сегменты в резервную копию.`,
+      `Attached SQL Server segments: ${totalAttachedSegments}, Siemens recommends at most ${MAX_ATTACHED_SQL_SEGMENTS}. Increase the segment period or move older segments to a backup.`
     );
   }
 
   if (totalStorageGb > diskCapacityGb) {
-    warnings.push(
-      lang === 'ru'
-        ? `Критично: суммарный объем баз данных и журнала транзакций (${totalStorageGb.toFixed(1)} GB) превышает емкость диска (${diskCapacityGb} GB).`
-        : `Critical: total database and transaction log footprint (${totalStorageGb.toFixed(1)} GB) exceeds disk capacity (${diskCapacityGb} GB).`
+    issues.critical(
+      `Базы и журнал транзакций (${totalStorageGb.toFixed(1)} ГБ) не помещаются на диск (${diskCapacityGb} ГБ).`,
+      `Databases and transaction logs (${totalStorageGb.toFixed(1)} GB) exceed the disk capacity (${diskCapacityGb} GB).`
     );
   } else if (storageOccupancyPct > 85) {
-    warnings.push(
-      lang === 'ru'
-        ? `Базы данных займут ${storageOccupancyPct.toFixed(0)}% дискового массива. Рекомендуется увеличить объем диска.`
-        : `Databases occupy ${storageOccupancyPct.toFixed(0)}% of disk capacity. Increase server disk capacity.`
+    issues.warn(
+      `Базы займут ${storageOccupancyPct.toFixed(0)}% диска. Увеличьте объём массива.`,
+      `The databases take ${storageOccupancyPct.toFixed(0)}% of the disk. Increase the array size.`
     );
   }
 
   if (rawTotalRatePerSec > 2000) {
-    warnings.push(
-      lang === 'ru'
-        ? `Высокая нагрузка записи в SQL Server (${totalRatePerSec.toFixed(0)} зап/с, ~${requiredIops} IOPS). Используйте NVMe SSD (RAID 10) и разнесите MDF и LDF на физически разные диски.`
-        : `High SQL Server write rate (${totalRatePerSec.toFixed(0)} rec/s, ~${requiredIops} IOPS). Use NVMe SSD (RAID 10) and separate MDF/LDF onto distinct physical drives.`
+    issues.critical(
+      `Высокая нагрузка записи (${totalRatePerSec.toFixed(0)} зап/с, около ${requiredIops} IOPS). Нужны NVMe SSD (RAID 10) и разные диски для MDF и LDF.`,
+      `High write load (${totalRatePerSec.toFixed(0)} rec/s, about ${requiredIops} IOPS). Use NVMe SSD (RAID 10) and separate drives for MDF and LDF.`
     );
   }
 
-  // Independent HDD RAID 1 IOPS check (no longer masked by `else if` behind > 2000!)
   if (requiredIops > 180 && config.storageDiskType === 'hdd_raid1') {
-    warnings.push(
-      lang === 'ru'
-        ? `Узкое место по IOPS: требуется ~${requiredIops} IOPS, тогда как HDD RAID 1 обеспечивает 150-200 IOPS. Переведите БД на SATA/NVMe SSD.`
-        : `IOPS bottleneck: required ~${requiredIops} IOPS exceeds HDD RAID 1 capacity (150-200 IOPS). Upgrade storage to SATA/NVMe SSD.`
+    issues.critical(
+      `Диск не справится: нужно около ${requiredIops} IOPS, а HDD RAID 1 даёт 150-200. Перенесите базу на SSD.`,
+      `The disk is a bottleneck: about ${requiredIops} IOPS are needed, HDD RAID 1 delivers 150-200. Move the database to SSD.`
     );
   }
 
-  const totalTags = fastTagsCount + slowTagsCount;
-  if (totalTags === 0 && totalEntriesPerDay === 0) {
-    warnings.push(
-      lang === 'ru'
-        ? 'Список тегов пуст. Добавьте теги или включите журнал аварий для расчета БД WinCC Professional.'
-        : 'Tag list is empty. Add tags or enable alarm logging to size WinCC Professional SQL databases.'
+  if (fastTagsCount + slowTagsCount === 0 && totalEntriesPerDay === 0) {
+    issues.warn(
+      'Список тегов пуст. Добавьте теги или включите журнал аварий.',
+      'The tag list is empty. Add tags or enable alarm logging.'
     );
   }
 
@@ -425,9 +372,13 @@ export function calculateProfessional(
     maxSegmentMdfGb,
     totalAttachedSegments,
     segmentLimitExceeded,
+    maxAttachedSegments: MAX_ATTACHED_SQL_SEGMENTS,
+    sqlDatabaseLimitGb: sqlLimitGb,
     archiveItems,
     network: calculateProfessionalNetwork(tags),
-    warnings,
-    isa18AlarmAssessment,
+    warnings: issues.messages,
+    issues: issues.issues,
+    isa18AlarmAssessment:
+      config.includeAlarmLogging && alarmEntriesPerDay > 0 ? assessIsa18(alarmEntriesPerDay) : undefined,
   };
 }

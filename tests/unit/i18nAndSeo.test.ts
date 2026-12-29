@@ -2,12 +2,15 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { translations, formatPlural } from '../../src/lib/i18n';
-import { buildRouteMetadata, buildRouteJsonLd, getRouteSeo, APP_VERSION } from '../../src/lib/routeSeo';
+import { buildRouteMetadata, buildRouteJsonLd, getRouteSeo } from '../../src/lib/routeSeo';
+import { APP_VERSION } from '../../src/lib/version';
+import { LIMIT_REFERENCES, SOURCE_DOCUMENTS } from '../../src/lib/calculator/siemensLimits';
 
 const CYRILLIC_RE = /[А-Яа-яЁё]/;
-const BANNED_SIOS_RE = /109772222|109810540|X52/;
+/** Document numbers that could not be confirmed, a slot that does not exist, and withdrawn limits. */
+const BANNED_RE = /109772222|109810540|109828368|X52|10k\/50k|400 (?:сегментов|segments) (?:на|per) /;
 
-describe('i18n & SEO Route Integrity (v3.0.0)', () => {
+describe('i18n & SEO Route Integrity ', () => {
   it('has 1:1 key parity between RU and EN and zero Cyrillic leaks in EN', () => {
     const ruKeys = Object.keys(translations.ru).sort();
     const enKeys = Object.keys(translations.en).sort();
@@ -15,11 +18,11 @@ describe('i18n & SEO Route Integrity (v3.0.0)', () => {
 
     for (const [key, value] of Object.entries(translations.en)) {
       expect(CYRILLIC_RE.test(value), `Cyrillic leak in en.${key}: ${value}`).toBe(false);
-      expect(BANNED_SIOS_RE.test(value), `Outdated ref in en.${key}: ${value}`).toBe(false);
+      expect(BANNED_RE.test(value), `Outdated ref in en.${key}: ${value}`).toBe(false);
     }
 
     for (const [key, value] of Object.entries(translations.ru)) {
-      expect(BANNED_SIOS_RE.test(value), `Outdated ref in ru.${key}: ${value}`).toBe(false);
+      expect(BANNED_RE.test(value), `Outdated ref in ru.${key}: ${value}`).toBe(false);
     }
   });
 
@@ -61,16 +64,38 @@ describe('i18n & SEO Route Integrity (v3.0.0)', () => {
     }
   });
 
-  it('keeps release version 3.0.0 synchronized across mandatory release files', () => {
-    const root = process.cwd();
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-    const header = readFileSync(join(root, 'src/components/Header.tsx'), 'utf8');
-    const og = readFileSync(join(root, 'src/app/opengraph-image.tsx'), 'utf8');
-    const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  it('keeps withdrawn limits and unconfirmed references out of every published text', () => {
+    const files = [
+      'README.md',
+      'PRODUCT.md',
+      'public/llms.txt',
+      'public/llms-full.txt',
+      'src/lib/routeSeo.ts',
+      'src/components/SeoFaqSection.tsx',
+      'src/app/opengraph-image.tsx',
+    ];
+    files.forEach((file) => {
+      expect(readFileSync(join(process.cwd(), file), 'utf8'), file).not.toMatch(BANNED_RE);
+    });
+  });
 
-    expect(pkg.version).toBe(APP_VERSION);
-    expect(header).toContain(`v${APP_VERSION}`);
-    expect(og).toContain(`v${APP_VERSION}`);
-    expect(readme).toContain(APP_VERSION);
+  it('names a source for every limit, with a link unless it is an estimate', () => {
+    LIMIT_REFERENCES.forEach((row) => {
+      const source = SOURCE_DOCUMENTS[row.source];
+      expect(source, row.labelEn).toBeDefined();
+      if (row.source !== 'estimate') expect(source.url).toMatch(/^https:\/\//);
+      expect(CYRILLIC_RE.test(row.labelEn + row.valueEn + source.titleEn)).toBe(false);
+    });
+  });
+
+  it('keeps the version equal in the application, package files and documents', () => {
+    const read = (file: string) => readFileSync(join(process.cwd(), file), 'utf8');
+    expect(JSON.parse(read('package.json')).version).toBe(APP_VERSION);
+    const lock = JSON.parse(read('package-lock.json'));
+    expect(lock.version).toBe(APP_VERSION);
+    expect(lock.packages[''].version).toBe(APP_VERSION);
+    ['README.md', 'public/llms.txt', 'public/llms-full.txt'].forEach((file) =>
+      expect(read(file), file).toContain(`v${APP_VERSION}`)
+    );
   });
 });

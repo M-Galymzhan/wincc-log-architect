@@ -43,7 +43,7 @@ export const SmoothingImpactChart: React.FC<SmoothingImpactChartProps> = React.m
             x={278}
             y={13}
             fontSize="10"
-            fontFamily="var(--font-geist-mono), monospace"
+            fontFamily="var(--font-mono)"
             fill="currentColor"
             className="text-slate-700 dark:text-slate-300"
           >
@@ -67,7 +67,7 @@ export const SmoothingImpactChart: React.FC<SmoothingImpactChartProps> = React.m
             y={37}
             fontSize="10"
             fontWeight="700"
-            fontFamily="var(--font-geist-mono), monospace"
+            fontFamily="var(--font-mono)"
             fill="currentColor"
             className="text-slate-900 dark:text-slate-100"
           >

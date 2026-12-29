@@ -3,19 +3,27 @@ import {
   ComfortTag,
   ProfessionalTag,
   MasterLoggingTag,
+  CompressionMode,
   Language,
+  LimitScope,
   LoggingMode,
   SmoothingMode,
-  LimitScope,
+  TagDataType,
+  TiaSourceAttributes,
+  TriggerMode,
   createId,
 } from './types';
+import { DEFAULT_ONCHANGE_RATE, DEFAULT_ONDEMAND_RATE, PRO_FAST_MAX_CYCLE_SEC } from './calculator/loggingRates';
+import { collectTiaCells, isCommentColumn, isEmptyCell, parseCycle, parseDataTypeString } from './tiaSchema';
+
+export { parseDataTypeString };
 
 const MAX_IMPORT_FILE_BYTES = 15 * 1024 * 1024; // 15 MB guard
 const MAX_IMPORT_ROWS = 20000;
 
 export interface ParsedTagItem {
   name: string;
-  dataType: UnifiedTag['dataType'];
+  dataType: TagDataType;
   mode: LoggingMode;
   cycleSec: number;
   cycleFactor?: number;
@@ -27,7 +35,19 @@ export interface ParsedTagItem {
   targetLogName?: string;
   smoothingMode?: SmoothingMode;
   smoothingDelta?: number;
+  maxTimeSec?: number;
+  minTimeSec?: number;
   limitScope?: LimitScope;
+  highLimit?: number;
+  lowLimit?: number;
+  useTagLimits?: boolean;
+  compressionMode?: CompressionMode;
+  compressionDelaySec?: number;
+  sourceLog?: string;
+  triggerMode?: TriggerMode;
+  triggerTag?: string;
+  triggerBit?: number;
+  tia?: TiaSourceAttributes;
 }
 
 export interface ImportParseResult {
@@ -36,6 +56,8 @@ export interface ImportParseResult {
   totalDetected: number;
   tags: ParsedTagItem[];
   errors: string[];
+  /** Remarks that do not prevent the import. */
+  notices?: string[];
   format: 'xlsx' | 'csv';
   sheetName?: string;
   sheetNames?: string[];
@@ -57,149 +79,103 @@ export interface DetectedColumns {
   cycleFactorIdx: number;
 }
 
-/**
- * Parses Siemens TIA Portal cycle strings across EN, RU, and DE locales into seconds.
- * Order matters: ms -> hours (h/hr/Std/ч) -> days (d/Tag/д) -> minutes (m/min/мин) -> seconds (s/sec/сек).
- */
+/** Cycle in seconds; an empty or unreadable cell gives one second. */
 export function parseCycleString(val: unknown): number {
-  if (val === null || val === undefined) return 1;
-  const str = String(val).trim();
-  if (!str || str === '<No Value>' || str === '-' || str.toLowerCase() === 'none') return 1;
-
-  // 1. Milliseconds: T250ms, 250 ms, 500 мс
-  const msMatch = str.match(/(?:T)?(\d+(?:[.,]\d+)?)\s*(?:ms|мс)(?:\b|$)/i);
-  if (msMatch) {
-    const ms = parseFloat(msMatch[1].replace(',', '.'));
-    if (Number.isFinite(ms) && ms > 0) {
-      return Math.max(0.01, Number((ms / 1000).toFixed(4)));
-    }
-  }
-
-  // 2. Hours: T1h, 2 hr, 1 hour, 1 Std, 2 Stunde, 2 ч, 2 час
-  const hMatch = str.match(/(?:T)?(\d+(?:[.,]\d+)?)\s*(?:hr|hour[s]?|std\.?|stunde[n]?|час(?:а|ов)?|ч|h)(?:\b|$)/i);
-  if (hMatch) {
-    const h = parseFloat(hMatch[1].replace(',', '.'));
-    if (Number.isFinite(h) && h > 0) return Math.max(0.01, h * 3600);
-  }
-
-  // 3. Days: T1d, 2 days, 1 Tag, 2 Tage, 1 д, 2 дн, 2 сут
-  const dMatch = str.match(/(?:T)?(\d+(?:[.,]\d+)?)\s*(?:day[s]?|tag(?:e|en)?|дн(?:я|ей)?|сут(?:ки|ок)?|д|d)(?:\b|$)/i);
-  if (dMatch) {
-    const d = parseFloat(dMatch[1].replace(',', '.'));
-    if (Number.isFinite(d) && d > 0) return Math.max(0.01, d * 86400);
-  }
-
-  // 4. Minutes: T1min, 5 min, 10 m, 10 мин, 5 минут
-  const mMatch = str.match(/(?:T)?(\d+(?:[.,]\d+)?)\s*(?:min(?:ute[s]?|uten?)?|мин(?:ута|уты|ут)?|m)(?:\b|$)/i);
-  if (mMatch) {
-    const m = parseFloat(mMatch[1].replace(',', '.'));
-    if (Number.isFinite(m) && m > 0) return Math.max(0.01, m * 60);
-  }
-
-  // 5. Seconds: T1s, 2 s, 0.5 sec, 10 sek, 5 с, 5 сек
-  const sMatch = str.match(/(?:T)?(\d+(?:[.,]\d+)?)\s*(?:sec(?:ond[s]?)?|sek(?:unde[n]?)?|сек(?:унд[аы]?)?|с|s)(?:\b|$)/i);
-  if (sMatch) {
-    const s = parseFloat(sMatch[1].replace(',', '.'));
-    if (Number.isFinite(s) && s > 0) return Math.max(0.01, s);
-  }
-
-  // Raw numeric value (seconds)
-  const num = parseFloat(str.replace(',', '.'));
-  if (Number.isFinite(num) && num > 0) {
-    return Math.max(0.01, num);
-  }
-
-  return 1;
+  return parseCycle(val) ?? 1;
 }
 
-/**
- * Maps Siemens TIA Portal / PLC data types (including 64-bit LInt/LWord, Date/Time, WString) accurately.
- */
-export function parseDataTypeString(val: unknown): UnifiedTag['dataType'] {
-  if (val === null || val === undefined) return 'Real';
-  const str = String(val).trim().toLowerCase();
-
-  if (str.includes('bool')) return 'Bool';
-  if (str.includes('string') || str.includes('char')) return 'String';
-  // 64-bit types -> LReal (8-byte storage equivalence)
-  if (
-    str.includes('lreal') ||
-    str.includes('double') ||
-    str.includes('lint') ||
-    str.includes('ulint') ||
-    str.includes('lword') ||
-    str.includes('ltime') ||
-    str.includes('dtl') ||
-    str.includes('date_and_time') ||
-    str.includes('ldate')
-  ) {
-    return 'LReal';
-  }
-  if (str.includes('real') || str.includes('float')) return 'Real';
-  // 32-bit integer / time types -> DInt (4-byte)
-  if (
-    str.includes('dint') ||
-    str.includes('dword') ||
-    str.includes('udint') ||
-    str.includes('long') ||
-    str === 'time' ||
-    str === 'tod' ||
-    str === 'time_of_day'
-  ) {
-    return 'DInt';
-  }
-  if (
-    str.includes('int') ||
-    str.includes('word') ||
-    str.includes('uint') ||
-    str.includes('sint') ||
-    str.includes('short') ||
-    str.includes('byte') ||
-    str.includes('s5time') ||
-    str === 'date'
-  ) {
-    return 'Int';
-  }
-
-  return 'Real';
-}
-
-/**
- * Parses acquisition / logging mode across EN, RU, and DE: cyclic | onchange | ondemand.
- */
+/** Acquisition or logging mode in English, Russian or German. */
 export function parseModeString(val: unknown): LoggingMode {
   if (val === null || val === undefined) return 'cyclic';
   const str = String(val).trim().toLowerCase();
-
-  if (
-    str.includes('demand') ||
-    str.includes('требов') ||
-    str.includes('триггер') ||
-    str.includes('trigger') ||
-    str.includes('bedarf')
-  ) {
-    return 'ondemand';
-  }
-  if (
-    str.includes('change') ||
-    str.includes('измен') ||
-    str.includes('änderung') ||
-    str.includes('aenderung')
-  ) {
-    return 'onchange';
-  }
+  if (/demand|требов|триггер|trigger|bedarf/.test(str)) return 'ondemand';
+  if (/change|измен|änderung|aenderung/.test(str)) return 'onchange';
   return 'cyclic';
 }
 
+function slug(val: unknown): string {
+  return String(val ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
 function parseSmoothingString(val: unknown): SmoothingMode | undefined {
-  if (!val) return undefined;
-  const s = String(val).trim().toLowerCase();
+  const s = slug(val);
+  if (!s) return undefined;
   if (s.includes('swing')) return 'swinging_door';
   if (s.includes('relative')) return 'relative_value';
-  if (s === 'value' || s.includes('deadband')) return 'value';
   if (s.includes('compare')) return 'compare_values';
-  if (s.includes('no') || s === 'none') return 'no_smoothing';
+  if (s === 'value' || s.includes('deadband')) return 'value';
+  return s.startsWith('no') ? 'no_smoothing' : undefined;
+}
+
+const LIMIT_SCOPES: Record<string, LimitScope> = {
+  no_limits: 'no_limits',
+  none: 'no_limits',
+  greater: 'greater',
+  greater_than: 'greater',
+  less: 'less',
+  less_than: 'less',
+  greater_or_equal: 'greater_or_equal',
+  greater_than_or_equal: 'greater_or_equal',
+  greater_than_or_equal_to: 'greater_or_equal',
+  less_or_equal: 'less_or_equal',
+  less_than_or_equal: 'less_or_equal',
+  less_than_or_equal_to: 'less_or_equal',
+  within_limits: 'within_limits',
+  within: 'within_limits',
+  within_or_equal: 'within_or_equal',
+  within_limits_or_equal: 'within_or_equal',
+  outside_limits: 'outside_limits',
+  outside: 'outside_limits',
+  outside_or_equal: 'outside_or_equal',
+  outside_limits_or_equal: 'outside_or_equal',
+};
+
+const COMPRESSION_MODES: Record<string, CompressionMode> = {
+  no_compression: 'no_compression',
+  none: 'no_compression',
+  minimum: 'minimum',
+  maximum: 'maximum',
+  min_with_timestamp: 'min_with_timestamp',
+  minimum_with_timestamp: 'min_with_timestamp',
+  max_with_timestamp: 'max_with_timestamp',
+  maximum_with_timestamp: 'max_with_timestamp',
+  sum: 'sum',
+  average: 'average',
+  time_average_stepped: 'time_average_stepped',
+  end: 'end',
+};
+
+const TRIGGER_MODES: Record<string, TriggerMode> = {
+  none: 'none',
+  no_trigger: 'none',
+  rising_edge: 'rising_edge',
+  falling_edge: 'falling_edge',
+  change: 'change',
+  on_change: 'change',
+};
+
+function parseNumber(val: unknown): number | undefined {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : undefined;
+  if (isEmptyCell(val)) return undefined;
+  const text = String(val).trim().replace(/\s/g, '').replace(',', '.');
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseBoolean(val: unknown): boolean | undefined {
+  if (typeof val === 'boolean') return val;
+  const text = String(val ?? '').trim().toLowerCase();
+  if (['true', 'yes', '1', 'да', 'ja'].includes(text)) return true;
+  if (['false', 'no', '0', 'нет', 'nein'].includes(text)) return false;
   return undefined;
+}
+
+function parseText(val: unknown): string | undefined {
+  return isEmptyCell(val) ? undefined : String(val).trim();
 }
 
 /**
@@ -245,7 +221,8 @@ export function detectColumns(headers: string[]): DetectedColumns {
       h === 'logging cycle' ||
       h === 'logging cycle (s)' ||
       h === 'cycle time' ||
-      h === 'цикл архивации'
+      h === 'цикл архивации' ||
+      h === 'archivierungszyklus'
   );
   if (cycleIdx === -1) {
     cycleIdx = norm.findIndex(
@@ -305,7 +282,13 @@ export function detectColumns(headers: string[]): DetectedColumns {
   );
 
   const logNameIdx = norm.findIndex(
-    (h) => h === 'data log' || h === 'archive name' || h === 'target log' || h === 'архив'
+    (h) =>
+      h === 'data log' ||
+      h === 'data log name' ||
+      h === 'archive name' ||
+      h === 'target log' ||
+      h === 'архив' ||
+      h === 'журнал'
   );
   const smoothingIdx = norm.findIndex((h) => h === 'smoothing' || h === 'smoothing mode');
   const deltaIdx = norm.findIndex((h) => h === 'deadband' || h === 'smoothing delta');
@@ -329,143 +312,204 @@ export function detectColumns(headers: string[]): DetectedColumns {
   };
 }
 
-function extractCountFromComment(comment?: string): number | undefined {
-  if (!comment) return undefined;
-  const match = comment.match(/Count:\s*(\d+)x/i);
-  if (match) {
-    const parsed = parseInt(match[1], 10);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+/**
+ * Text the previous versions of this calculator put into the comment.
+ * It repeats the logging parameters and must not become the user's description.
+ */
+const SERVICE_COMMENT = /^Count:\s*\d+x,\s*(?:Log|Archive):/i;
+
+function splitComment(raw: string | undefined): { comment?: string; count?: number } {
+  if (!raw) return {};
+  if (SERVICE_COMMENT.test(raw)) {
+    const count = Number(raw.match(/Count:\s*(\d+)x/i)?.[1]);
+    return { count: count > 0 ? count : undefined };
   }
-  return undefined;
+  const group = raw.match(/\s*\[x(\d+)\]\s*$/i);
+  if (group) {
+    const comment = raw.slice(0, group.index).trim();
+    return { comment: comment || undefined, count: Number(group[1]) || undefined };
+  }
+  const legacy = raw.match(/Count:\s*(\d+)x/i);
+  return { comment: raw, count: legacy ? Number(legacy[1]) || undefined : undefined };
+}
+
+function findHeaderRow(rows: unknown[][]): number {
+  for (let r = 0; r < Math.min(5, rows.length); r++) {
+    const row = rows[r];
+    if (!Array.isArray(row)) continue;
+    const norm = row.map((c) => (c ? String(c).trim().toLowerCase() : ''));
+    if (norm.some((c) => ['name', 'tag', 'tag name', 'имя', 'тег', 'имя тега'].includes(c) || c.includes('name'))) {
+      return r;
+    }
+  }
+  return 0;
+}
+
+const LOGGING_HEADERS = ['logging mode', 'logging cycle', 'logging cycle (s)', 'режим архивации', 'цикл архивации'];
+
+function hasLoggingColumns(headers: string[]): boolean {
+  return headers.some((h) => LOGGING_HEADERS.includes(h.trim().toLowerCase()));
+}
+
+/** "Hmi Tags" sheet written by TIA Portal itself or by this calculator. */
+function isTiaTagSheet(headers: string[]): boolean {
+  return headers.includes('Name') && headers.includes('Acquisition cycle') && headers.includes('Connection');
 }
 
 /**
- * Parses raw 2D row array into structured ParsedTagItem list with localized errors.
+ * Parses a raw 2D row array into tags. Errors stop the import of the affected rows,
+ * notices only explain what the calculator had to assume.
  */
 export function parseRowsToTags(
   rows: unknown[][],
   lang: Language = 'ru'
-): { tags: ParsedTagItem[]; errors: string[] } {
+): { tags: ParsedTagItem[]; errors: string[]; notices: string[] } {
   const errors: string[] = [];
+  const notices: string[] = [];
+  const isRu = lang === 'ru';
   if (!rows || rows.length < 2) {
     errors.push(
-      lang === 'ru'
-        ? 'Файл пуст или содержит только заголовок.'
-        : 'File is empty or contains only a header row.'
+      isRu ? 'Файл пуст или содержит только заголовок.' : 'File is empty or contains only a header row.'
     );
-    return { tags: [], errors };
+    return { tags: [], errors, notices };
   }
 
-  let headerRowIdx = -1;
-  for (let r = 0; r < Math.min(5, rows.length); r++) {
-    const row = rows[r];
-    if (Array.isArray(row)) {
-      const norm = row.map((c) => (c ? String(c).trim().toLowerCase() : ''));
-      if (norm.some((c) => c === 'name' || c === 'tag' || c === 'tag name' || c === 'имя' || c.includes('name'))) {
-        headerRowIdx = r;
-        break;
-      }
-    }
-  }
-
-  if (headerRowIdx === -1) headerRowIdx = 0;
-
-  const headerRow = rows[headerRowIdx].map((c) => (c !== null && c !== undefined ? String(c) : ''));
-  const cols = detectColumns(headerRow);
+  const headerRowIdx = findHeaderRow(rows);
+  const headers = (rows[headerRowIdx] ?? []).map((c) => (c === null || c === undefined ? '' : String(c).trim()));
+  const cols = detectColumns(headers);
 
   if (cols.nameIdx === -1) {
     errors.push(
-      lang === 'ru'
+      isRu
         ? 'Не удалось определить столбец имени тега (Name / Tag).'
         : 'Could not detect the tag name column (Name / Tag).'
     );
-    return { tags: [], errors };
+    return { tags: [], errors, notices };
   }
 
-  const tags: ParsedTagItem[] = [];
-  const limit = Math.min(rows.length, headerRowIdx + 1 + MAX_IMPORT_ROWS);
-
-  if (rows.length - (headerRowIdx + 1) > MAX_IMPORT_ROWS) {
+  const dataRows = rows.length - (headerRowIdx + 1);
+  if (dataRows > MAX_IMPORT_ROWS) {
     errors.push(
-      lang === 'ru'
+      isRu
         ? `Файл содержит более ${MAX_IMPORT_ROWS} строк. Импортированы первые ${MAX_IMPORT_ROWS}.`
         : `File exceeds ${MAX_IMPORT_ROWS} rows. Only the first ${MAX_IMPORT_ROWS} were imported.`
     );
   }
 
+  const lower = headers.map((h) => h.toLowerCase());
+  const column = (...names: string[]) => lower.findIndex((h) => names.includes(h));
+  const extra = {
+    maxTime: column('max time (s)', 'maximum time (s)', 'smoothing maximum time'),
+    minTime: column('min time (s)', 'minimum time (s)', 'smoothing minimum time'),
+    high: column('high limit', 'upper limit'),
+    low: column('low limit', 'lower limit'),
+    tiaHighType: column('limit upper 2 type'),
+    tiaHigh: column('limit upper 2'),
+    tiaLowType: column('limit lower 2 type'),
+    tiaLow: column('limit lower 2'),
+    useTagLimits: column('use tag limits'),
+    compression: column('compression mode', 'aggregation mode'),
+    compressionDelay: column('compression delay (s)', 'aggregation delay (s)'),
+    sourceLog: column('source log', 'source logging tag'),
+    triggerMode: column('trigger mode'),
+    triggerTag: column('trigger tag'),
+    triggerBit: column('trigger bit', 'trigger tag bit number'),
+    changeRate: column('changes per second'),
+  };
+  const isTiaSheet = isTiaTagSheet(headers);
+  const loggingColumns = hasLoggingColumns(headers);
+  const cycleInMs = cols.cycleIdx !== -1 && /\((ms|мс)\)/.test(lower[cols.cycleIdx]);
+  const commentColumns = headers.flatMap((h, i) => (isCommentColumn(h) ? [i] : []));
+
+  const tags: ParsedTagItem[] = [];
+  let withoutCycle = 0;
+  const limit = Math.min(rows.length, headerRowIdx + 1 + MAX_IMPORT_ROWS);
   for (let r = headerRowIdx + 1; r < limit; r++) {
     const row = rows[r];
-    if (!Array.isArray(row) || row.length === 0) continue;
+    if (!Array.isArray(row)) continue;
+    const cell = (index: number): unknown => (index === -1 ? undefined : row[index]);
 
-    const rawName = row[cols.nameIdx];
-    if (!rawName) continue;
-    const name = String(rawName).trim();
-    if (!name || name === '<No Value>' || name === '-' || name.toLowerCase() === 'name') continue;
+    const name = parseText(cell(cols.nameIdx));
+    if (!name || name === '-' || name.toLowerCase() === 'name') continue;
 
-    const dataType = cols.typeIdx !== -1 ? parseDataTypeString(row[cols.typeIdx]) : 'Real';
-    const mode = cols.modeIdx !== -1 ? parseModeString(row[cols.modeIdx]) : 'cyclic';
-    const cycleSec = cols.cycleIdx !== -1 ? parseCycleString(row[cols.cycleIdx]) : 1;
-    const rawComment =
-      cols.commentIdx !== -1 && row[cols.commentIdx] && String(row[cols.commentIdx]).trim() !== '<No Value>'
-        ? String(row[cols.commentIdx]).trim()
-        : undefined;
+    const mode = cols.modeIdx === -1 ? 'cyclic' : parseModeString(cell(cols.modeIdx));
+    const rawCycle = cell(cols.cycleIdx);
+    const numericCycle = cycleInMs ? parseNumber(rawCycle) : undefined;
+    const parsedCycle = numericCycle ? numericCycle / 1000 : parseCycle(rawCycle);
+    if (parsedCycle === null && mode === 'cyclic') withoutCycle++;
+    const cycleSec = parsedCycle ?? 1;
+    const cycleFactorRaw = parseNumber(cell(cols.cycleFactorIdx));
+    const cycleFactor = cycleFactorRaw && cycleFactorRaw >= 1 ? Math.floor(cycleFactorRaw) : undefined;
 
-    let count = 1;
-    if (cols.countIdx !== -1 && row[cols.countIdx] !== undefined && row[cols.countIdx] !== '') {
-      const parsedNum = Number(row[cols.countIdx]);
-      if (Number.isFinite(parsedNum) && parsedNum > 0) count = Math.round(parsedNum);
-    } else {
-      const commentCount = extractCountFromComment(rawComment);
-      if (commentCount) count = commentCount;
-    }
+    const commentCell =
+      commentColumns.map((i) => parseText(row[i])).find((text) => text !== undefined) ??
+      parseText(cell(cols.commentIdx));
+    const { comment, count: commentCount } = splitComment(commentCell?.replace(/^'(?=[=+\-@])/, ''));
+    const countCell = parseNumber(cell(cols.countIdx));
+    const count = countCell && countCell > 0 ? Math.max(1, Math.round(countCell)) : (commentCount ?? 1);
 
-    const rawPlc =
-      cols.plcTagIdx !== -1 && row[cols.plcTagIdx] && String(row[cols.plcTagIdx]).trim() !== '<No Value>'
-        ? String(row[cols.plcTagIdx]).trim()
-        : undefined;
-    const rawConn =
-      cols.connectionIdx !== -1 && row[cols.connectionIdx] && String(row[cols.connectionIdx]).trim() !== '<No Value>'
-        ? String(row[cols.connectionIdx]).trim()
-        : undefined;
-    const targetLogName =
-      cols.logNameIdx !== -1 && row[cols.logNameIdx] && String(row[cols.logNameIdx]).trim() !== '<No Value>'
-        ? String(row[cols.logNameIdx]).trim()
-        : undefined;
-    const smoothingMode = cols.smoothingIdx !== -1 ? parseSmoothingString(row[cols.smoothingIdx]) : undefined;
-    const smoothingDelta =
-      cols.deltaIdx !== -1 && Number.isFinite(Number(row[cols.deltaIdx])) && Number(row[cols.deltaIdx]) > 0
-        ? Number(row[cols.deltaIdx])
-        : undefined;
-    const cycleFactor =
-      cols.cycleFactorIdx !== -1 && Number.isFinite(Number(row[cols.cycleFactorIdx])) && Number(row[cols.cycleFactorIdx]) >= 1
-        ? Math.floor(Number(row[cols.cycleFactorIdx]))
-        : undefined;
-
+    const changeRate = parseNumber(cell(extra.changeRate));
     const entriesPerSec =
       mode === 'cyclic'
-        ? Number((1 / Math.max(0.01, cycleSec * (cycleFactor || 1))).toFixed(4))
-        : mode === 'ondemand'
-        ? 0.02
-        : 0.0167;
+        ? Number((1 / Math.max(0.01, cycleSec * (cycleFactor || 1))).toFixed(6))
+        : changeRate !== undefined && changeRate >= 0
+          ? changeRate
+          : mode === 'ondemand'
+            ? DEFAULT_ONDEMAND_RATE
+            : Number(DEFAULT_ONCHANGE_RATE.toFixed(6));
+
+    const constantLimit = (typeIdx: number, valueIdx: number) =>
+      String(cell(typeIdx) ?? '').trim().toLowerCase() === 'constant' ? parseNumber(cell(valueIdx)) : undefined;
+    const positive = (index: number) => {
+      const value = parseNumber(cell(index));
+      return value !== undefined && value > 0 ? value : undefined;
+    };
 
     tags.push({
       name,
-      dataType,
+      dataType: cols.typeIdx === -1 ? 'Real' : parseDataTypeString(cell(cols.typeIdx)),
       mode,
       cycleSec,
       cycleFactor,
       entriesPerSec,
       count,
-      comment: rawComment,
-      processTag: rawPlc,
-      connection: rawConn,
-      targetLogName,
-      smoothingMode,
-      smoothingDelta,
+      comment,
+      processTag: parseText(cell(cols.plcTagIdx)),
+      connection: parseText(cell(cols.connectionIdx)),
+      targetLogName: parseText(cell(cols.logNameIdx)),
+      smoothingMode: parseSmoothingString(cell(cols.smoothingIdx)),
+      smoothingDelta: positive(cols.deltaIdx),
+      maxTimeSec: positive(extra.maxTime),
+      minTimeSec: positive(extra.minTime),
+      limitScope: LIMIT_SCOPES[slug(cell(cols.limitScopeIdx))],
+      highLimit: parseNumber(cell(extra.high)) ?? constantLimit(extra.tiaHighType, extra.tiaHigh),
+      lowLimit: parseNumber(cell(extra.low)) ?? constantLimit(extra.tiaLowType, extra.tiaLow),
+      useTagLimits: parseBoolean(cell(extra.useTagLimits)),
+      compressionMode: COMPRESSION_MODES[slug(cell(extra.compression))],
+      compressionDelaySec: positive(extra.compressionDelay),
+      sourceLog: parseText(cell(extra.sourceLog)),
+      triggerMode: TRIGGER_MODES[slug(cell(extra.triggerMode))],
+      triggerTag: parseText(cell(extra.triggerTag)),
+      triggerBit: parseNumber(cell(extra.triggerBit)),
+      tia: isTiaSheet ? collectTiaCells(headers, row) : undefined,
     });
   }
 
-  return { tags, errors };
+  if (tags.length > 0 && !loggingColumns) {
+    notices.push(
+      isRu
+        ? 'В файле нет параметров архивации: TIA Portal их сюда не выгружает. Режим и цикл взяты из опроса тега (Acquisition), проверьте их перед расчётом.'
+        : 'The file has no logging parameters: TIA Portal does not export them here. Mode and cycle were taken from the tag acquisition, check them before sizing.'
+    );
+  } else if (withoutCycle > 0) {
+    notices.push(
+      isRu
+        ? `Циклических тегов без распознанного цикла: ${withoutCycle}. Для них принят цикл 1 с.`
+        : `Cyclic tags without a readable cycle: ${withoutCycle}. A cycle of 1 s was assumed.`
+    );
+  }
+
+  return { tags, errors, notices };
 }
 
 /**
@@ -568,82 +612,104 @@ async function decodeCsvBuffer(buffer: ArrayBuffer): Promise<string> {
   return utf8Text;
 }
 
+interface Sheet {
+  sheet?: string;
+  data?: unknown[][];
+}
+
+function sheetHeaders(sheet: Sheet): string[] {
+  const rows = sheet.data ?? [];
+  return (rows[findHeaderRow(rows)] ?? []).map((c) => String(c ?? '').trim());
+}
+
 /**
- * Extracts rows from multi-sheet arrays or raw 2D arrays.
- * Supports preferredSheetName and avoids false matches like "Catalog".
+ * Picks the sheet to import: the one the user chose, else the tag sheet of TIA Portal,
+ * else a sheet that is named after tags, else the longest one.
  */
 export function extractXlsxRows(
   result: unknown,
   preferredSheetName?: string
 ): { rows: unknown[][]; sheetName?: string; sheetNames?: string[] } {
-  if (!Array.isArray(result) || result.length === 0) {
-    return { rows: [] };
-  }
+  if (!Array.isArray(result) || result.length === 0) return { rows: [] };
+  if (Array.isArray(result[0])) return { rows: result as unknown[][] };
 
-  const arr = result as Array<{ sheet?: string; data?: unknown[][] }>;
-  if (arr[0] && typeof arr[0] === 'object' && Array.isArray(arr[0].data)) {
-    const sheetNames = arr.map((s) => s.sheet || '').filter(Boolean);
+  const sheets = result as Sheet[];
+  const sheetNames = sheets.map((s) => s.sheet || '').filter(Boolean);
+  const pick = (sheet: Sheet) => ({ rows: sheet.data ?? [], sheetName: sheet.sheet, sheetNames });
+  const filled = sheets.filter((s) => (s.data?.length ?? 0) > 1);
+  const named = (pattern: RegExp) => filled.find((s) => pattern.test((s.sheet || '').toLowerCase()));
 
-    if (preferredSheetName) {
-      const explicit = arr.find((s) => s.sheet === preferredSheetName);
-      if (explicit && explicit.data) {
-        return { rows: explicit.data, sheetName: explicit.sheet, sheetNames };
-      }
-    }
-
-    // Prefer exact 'Logging Config' or 'Hmi Tags', then word-boundary tag/hmi sheet
-    const exactMatch = arr.find((s) => {
-      const lower = (s.sheet || '').toLowerCase();
-      return lower === 'logging config' || lower === 'hmi tags' || lower === 'plc tags';
-    });
-    if (exactMatch && exactMatch.data && exactMatch.data.length > 1) {
-      return { rows: exactMatch.data, sheetName: exactMatch.sheet, sheetNames };
-    }
-
-    const tagSheet = arr.find((s) => {
-      const lower = (s.sheet || '').toLowerCase();
-      return (
-        (/\btags?\b/.test(lower) || /\bhmi\b/.test(lower) || /\blogging\b/.test(lower)) &&
-        !lower.includes('substitute')
-      );
-    });
-    if (tagSheet && tagSheet.data && tagSheet.data.length > 1) {
-      return { rows: tagSheet.data, sheetName: tagSheet.sheet, sheetNames };
-    }
-
-    let maxSheet = arr[0];
-    for (const s of arr) {
-      if (s.data && s.data.length > (maxSheet.data?.length || 0)) {
-        maxSheet = s;
-      }
-    }
-    return { rows: maxSheet.data || [], sheetName: maxSheet.sheet, sheetNames };
-  }
-
-  if (Array.isArray(result[0])) {
-    return { rows: result as unknown[][] };
-  }
-
-  return { rows: [] };
+  const chosen = sheets.find((s) => preferredSheetName && s.sheet === preferredSheetName);
+  if (chosen) return pick(chosen);
+  const best =
+    named(/^(hmi tags|plc tags)$/) ??
+    named(/^logging config$/) ??
+    named(/^(?!.*substitute).*\b(tags?|hmi|logging)\b/) ??
+    [...filled].sort((a, b) => b.data!.length - a.data!.length)[0] ??
+    sheets[0];
+  return pick(best);
 }
 
-/**
- * Parses an ArrayBuffer containing `.xlsx` or `.xls` using lazy-loaded SheetJS (`xlsx`).
- */
+/** Takes the logging parameters from the logging sheet and the engineering data from "Hmi Tags". */
+function mergeLoggingSheet(base: ParsedTagItem[], logging: ParsedTagItem[]): ParsedTagItem[] {
+  const byName = new Map(logging.map((item) => [item.name.toLowerCase(), item]));
+  return base.map((item) => {
+    const params = byName.get(item.name.toLowerCase());
+    if (!params) return item;
+    const defined = Object.fromEntries(Object.entries(params).filter(([, value]) => value !== undefined));
+    return {
+      ...item,
+      ...defined,
+      name: item.name,
+      processTag: params.processTag ?? item.processTag,
+      comment: params.comment ?? item.comment,
+      tia: item.tia,
+    };
+  });
+}
+
+/** Parses an ArrayBuffer containing `.xlsx` or `.xls` with lazily loaded SheetJS. */
 export async function parseSpreadsheetBuffer(
   buffer: ArrayBuffer,
   preferredSheetName?: string,
   lang: Language = 'ru'
-): Promise<{ tags: ParsedTagItem[]; errors: string[]; sheetName?: string; sheetNames: string[] }> {
+): Promise<{
+  tags: ParsedTagItem[];
+  errors: string[];
+  notices: string[];
+  sheetName?: string;
+  sheetNames: string[];
+}> {
   const XLSX = await import('xlsx');
   const wb = XLSX.read(buffer, { type: 'array' });
-  const sheets = wb.SheetNames.map((name) => ({
+  const sheets: Sheet[] = wb.SheetNames.map((name) => ({
     sheet: name,
     data: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '' }),
   }));
-  const { rows, sheetName, sheetNames } = extractXlsxRows(sheets, preferredSheetName);
-  const { tags, errors } = parseRowsToTags(rows, lang);
-  return { tags, errors, sheetName, sheetNames: sheetNames || wb.SheetNames };
+  const { rows, sheetName } = extractXlsxRows(sheets, preferredSheetName);
+  const parsed = parseRowsToTags(rows, lang);
+
+  // One tag is described by two sheets: its connection and type, and its logging parameters
+  const selected = sheets.find((s) => s.sheet === sheetName);
+  const isTia = (s: Sheet) => (s.data?.length ?? 0) > 1 && isTiaTagSheet(sheetHeaders(s));
+  const isLogging = (s: Sheet) => (s.data?.length ?? 0) > 1 && hasLoggingColumns(sheetHeaders(s));
+  const partner =
+    selected && sheets.find((s) => s !== selected && (isTia(selected) ? isLogging(s) : isLogging(selected) && isTia(s)));
+
+  if (selected && partner && parsed.tags.length > 0) {
+    const other = parseRowsToTags(partner.data ?? [], lang);
+    const [base, logging] = isTia(selected) ? [parsed, other] : [other, parsed];
+    if (logging.tags.length > 0 && base.tags.length > 0) {
+      return {
+        tags: mergeLoggingSheet(base.tags, logging.tags),
+        errors: base.errors,
+        notices: logging.notices,
+        sheetName,
+        sheetNames: wb.SheetNames,
+      };
+    }
+  }
+  return { ...parsed, sheetName, sheetNames: wb.SheetNames };
 }
 
 /**
@@ -691,7 +757,7 @@ export async function parseTagsFromFile(
   try {
     const buffer = await file.arrayBuffer();
     if (isXlsx) {
-      const { tags, errors, sheetName, sheetNames } = await parseSpreadsheetBuffer(
+      const { tags, errors, notices, sheetName, sheetNames } = await parseSpreadsheetBuffer(
         buffer,
         preferredSheetName,
         lang
@@ -702,6 +768,7 @@ export async function parseTagsFromFile(
         totalDetected: tags.length,
         tags,
         errors,
+        notices,
         format: 'xlsx',
         sheetName,
         sheetNames,
@@ -710,13 +777,14 @@ export async function parseTagsFromFile(
 
     const text = await decodeCsvBuffer(buffer);
     const rows = parseCsvText(text);
-    const { tags, errors } = parseRowsToTags(rows, lang);
+    const { tags, errors, notices } = parseRowsToTags(rows, lang);
     return {
       success: tags.length > 0,
       filename,
       totalDetected: tags.length,
       tags,
       errors,
+      notices,
       format: 'csv',
     };
   } catch (err: unknown) {
@@ -732,21 +800,40 @@ export async function parseTagsFromFile(
   }
 }
 
+/** Fields shared by Unified and master tags. */
+function loggingFields(item: ParsedTagItem) {
+  return {
+    smoothingMode: item.smoothingMode || 'no_smoothing',
+    smoothingDelta: item.smoothingDelta,
+    maxTimeSec: item.maxTimeSec,
+    minTimeSec: item.minTimeSec,
+    limitScope: item.limitScope || 'no_limits',
+    highLimit: item.highLimit,
+    lowLimit: item.lowLimit,
+    useTagLimits: item.useTagLimits,
+    compressionMode: item.compressionMode || 'no_compression',
+    compressionDelaySec: item.compressionDelaySec,
+    sourceLog: item.sourceLog,
+    triggerMode: item.triggerMode,
+    triggerTag: item.triggerTag,
+    triggerBit: item.triggerBit,
+  } as const;
+}
+
 export function convertToUnifiedTags(items: ParsedTagItem[]): UnifiedTag[] {
   return items.map((item) => ({
     id: createId('ut'),
     name: item.name,
     processTag: item.processTag,
-    description: item.comment || item.name,
+    description: item.comment ?? '',
     mode: item.mode,
     cycleSec: item.cycleSec,
     cycleFactor: item.cycleFactor || 1,
     entriesPerSec: item.entriesPerSec,
     count: item.count,
     dataType: item.dataType,
-    smoothingMode: item.smoothingMode || 'no_smoothing',
-    smoothingDelta: item.smoothingDelta,
-    limitScope: item.limitScope || 'no_limits',
+    ...loggingFields(item),
+    tia: item.tia,
   }));
 }
 
@@ -755,47 +842,79 @@ export function convertToComfortTags(items: ParsedTagItem[]): ComfortTag[] {
     id: createId('ct'),
     name: item.name,
     processTag: item.processTag,
-    description: item.comment || item.name,
+    description: item.comment ?? '',
     mode: item.mode === 'cyclic' ? 'cyclic' : 'onchange',
-    cycleSec: Math.max(1, item.cycleSec),
+    cycleSec: Math.max(1, item.cycleSec * (item.cycleFactor || 1)),
+    entriesPerSec: item.mode === 'cyclic' ? undefined : item.entriesPerSec,
     count: item.count,
     dataType: item.dataType,
+    tia: item.tia,
   }));
 }
 
-/**
- * Converts parsed items to WinCC Professional tags using the unified Siemens rule:
- * cycle <= 60s (1 min) -> TagLoggingFast, > 60s -> TagLoggingSlow.
- */
+/** Siemens rule: cycles up to one minute go to TagLoggingFast, slower ones to TagLoggingSlow. */
 export function convertToProfessionalTags(items: ParsedTagItem[]): ProfessionalTag[] {
-  return items.map((item) => ({
-    id: createId('pt'),
-    name: item.name,
-    processTag: item.processTag,
-    description: item.comment || item.name,
-    cycleSec: item.cycleSec,
-    count: item.count,
-    archiveType: item.cycleSec <= 60 ? 'fast' : 'slow',
-    dataType: item.dataType,
-  }));
+  return items.map((item) => {
+    const cycleSec = item.cycleSec * (item.cycleFactor || 1);
+    return {
+      id: createId('pt'),
+      name: item.name,
+      processTag: item.processTag,
+      description: item.comment ?? '',
+      cycleSec,
+      count: item.count,
+      archiveType: cycleSec <= PRO_FAST_MAX_CYCLE_SEC ? 'fast' : 'slow',
+      dataType: item.dataType,
+      tia: item.tia,
+    };
+  });
 }
 
 export function convertToMasterTags(items: ParsedTagItem[]): MasterLoggingTag[] {
   return items.map((item) => ({
     id: createId('mt'),
     name: item.name,
-    processTag:
-      item.processTag || (item.connection ? `${item.connection}.${item.name}` : `PLC1_${item.name}_DB`),
-    description: item.comment || item.name,
+    processTag: item.processTag ?? '',
+    description: item.comment ?? '',
     dataType: item.dataType,
     loggingMode: item.mode,
     cycleSec: item.cycleSec,
     cycleFactor: item.cycleFactor || 1,
+    changeRatePerSec: item.mode === 'cyclic' ? undefined : item.entriesPerSec,
     count: item.count,
-    targetLogName: item.targetLogName || 'Trend_Logs',
-    smoothingMode: item.smoothingMode || 'no_smoothing',
-    smoothingDelta: item.smoothingDelta,
-    limitScope: item.limitScope || 'no_limits',
-    compressionMode: 'no_compression',
+    targetLogName: item.targetLogName,
+    ...loggingFields(item),
+    tia: item.tia,
   }));
+}
+
+/** Archives of WinCC Professional are not data logs of Unified or Comfort. */
+const FOREIGN_LOG_NAMES = new Set(['tagloggingfast', 'tagloggingslow', 'alarmlogging']);
+
+/**
+ * Finds the log of every imported tag by name. Logs that the project does not have yet are created,
+ * so a file exported from another project keeps its structure.
+ */
+export function resolveImportedLogs<T extends { id: string; name: string }>(
+  items: ParsedTagItem[],
+  logs: T[],
+  createLog: (name: string) => T,
+  maxLogs: number = Infinity
+): { logs: T[]; created: string[]; logIds: (string | undefined)[] } {
+  const result = [...logs];
+  const created: string[] = [];
+  const byName = new Map(logs.map((log) => [log.name.toLowerCase(), log.id]));
+  const logIds = items.map((item) => {
+    const key = item.targetLogName?.toLowerCase();
+    if (!key || FOREIGN_LOG_NAMES.has(key)) return result[0]?.id;
+    if (!byName.has(key)) {
+      if (result.length >= maxLogs) return result[0]?.id;
+      const log = createLog(item.targetLogName!);
+      result.push(log);
+      created.push(log.name);
+      byName.set(key, log.id);
+    }
+    return byName.get(key);
+  });
+  return { logs: result, created, logIds };
 }

@@ -1,15 +1,19 @@
-import {
-  ComfortLogFormat,
-  ComfortTag,
-  Language,
-  ProfessionalTag,
-  StorageMediumKey,
-  UnifiedTag,
-} from '../types';
-import { getDataTypeBytes } from './unifiedEngine';
+import { ComfortLogFormat, ComfortTag, Language, ProfessionalTag, UnifiedTag } from '../types';
+import { unifiedTagBytesPerSec } from './unifiedEngine';
 import { getComfortDataTypeBytes } from './comfortEngine';
-import { calculateSmoothingAndLimitsFactor } from './smoothingEngine';
-import { normalizeStorageMedium } from './mlfbCatalog';
+import { getProDataTypeBytes } from './professionalEngine';
+import {
+  comfortLoggingRate,
+  isProFastTag,
+  proLoggingRate,
+  tagCount,
+  unifiedBaseRate,
+  unifiedLoggingRate,
+} from './loggingRates';
+
+export { getStorageMountPath } from './storagePaths';
+
+const MB = 1024 * 1024;
 
 /**
  * Formats hours into Siemens TIA Portal TimeSpan format: d.hh:mm:ss
@@ -44,7 +48,8 @@ export function formatCompactSize(mb: number): string {
   if (!Number.isFinite(mb) || mb <= 0) return '0 MB';
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
   if (mb >= 10) return `${Math.round(mb)} MB`;
-  return `${mb.toFixed(1)} MB`;
+  if (mb >= 0.1) return `${mb.toFixed(1)} MB`;
+  return `${mb.toFixed(2)} MB`;
 }
 
 /**
@@ -54,67 +59,51 @@ export function isValidTiaAsciiName(name: string): boolean {
   return /^[A-Za-z][A-Za-z0-9_]*$/.test(name.trim());
 }
 
-export function getStorageMountPath(
-  platform: 'unified' | 'comfort',
-  medium: StorageMediumKey | undefined,
-  isPcRt: boolean,
-  isMssql: boolean = false
-): string {
-  const normalized = normalizeStorageMedium(medium);
-  const isUsb = normalized === 'usb_16g' || normalized === 'usb_custom';
-
-  if (platform === 'unified') {
-    if (isPcRt) {
-      return isMssql
-        ? 'Microsoft SQL Server (WinCC Unified RT)'
-        : 'C:\\ProgramData\\Siemens\\Automation\\LogData';
-    }
-    return isUsb ? '/media/simatic/X61' : '/media/simatic/X51';
-  }
-
-  if (isPcRt) return 'C:\\Logs';
-  return isUsb ? '\\Storage Card USB\\Logs' : '\\Storage Card SD\\Logs';
-}
-
 /**
- * Reverse calculation: estimates maximum retention days that fit on the current storage medium
- * while keeping a wear-leveling / OS safety margin (default 85% max occupancy).
+ * Reverse calculation: how many days fit on the medium at the given fill level (default 85%).
+ * Logs with their own retention do not follow the global setting, so their size is fixed
+ * and only the rest is scaled.
  */
 export function estimateMaxRetentionDays(
   storageSizeGb: number,
-  currentTotalGb: number,
+  scalableGb: number,
   currentRetentionDays: number,
-  targetFillRatio: number = 0.85
+  targetFillRatio: number = 0.85,
+  fixedGb: number = 0
 ): number | null {
   if (
     !Number.isFinite(storageSizeGb) ||
     storageSizeGb <= 0 ||
-    !Number.isFinite(currentTotalGb) ||
-    currentTotalGb <= 0 ||
+    !Number.isFinite(scalableGb) ||
+    scalableGb <= 0 ||
     !Number.isFinite(currentRetentionDays) ||
     currentRetentionDays <= 0
   ) {
     return null;
   }
-  const usableGb = storageSizeGb * targetFillRatio;
-  const gbPerDay = currentTotalGb / currentRetentionDays;
-  if (gbPerDay <= 0) return null;
-  return Math.max(1, Math.floor(usableGb / gbPerDay + 1e-9));
+  const usableGb = storageSizeGb * targetFillRatio - Math.max(0, fixedGb);
+  if (usableGb <= 0) return null;
+  const days = Math.floor((usableGb * currentRetentionDays) / scalableGb + 1e-9);
+  return days >= 1 ? days : null;
 }
 
 const STANDARD_SEGMENT_CANDIDATES_H = [1, 2, 4, 6, 8, 12, 24, 48, 72, 168, 336, 720];
 
 /**
  * Auto-selects the cleanest standard segment duration (in hours) for WinCC Unified
- * satisfying 3 <= segments <= 400 and (for SQL Express) single-segment MDF < 9.5 GB.
+ * satisfying 3 <= segments <= maxSegments and, for SQL Server Express, 95% of the database limit.
  */
 export function recommendUnifiedSegmentHours(
   retentionDays: number,
   dailyBytesMaxLog: number,
   headroomPct: number,
   isMssql: boolean,
-  isExpress: boolean
+  /** SQL Server database limit in GB, or false when there is none. */
+  sqlLimit: number | boolean,
+  /** Siemens recommendation for segments of all logs, divided by the number of logs. */
+  maxSegments: number = 400
 ): number {
+  const sqlLimitGb = sqlLimit === true ? 10 : sqlLimit === false ? Infinity : sqlLimit;
   const safeDays = Math.max(1, Math.round(retentionDays || 30));
   const totalHours = safeDays * 24;
   const factor = 1 + Math.max(0, headroomPct || 0) / 100;
@@ -122,20 +111,20 @@ export function recommendUnifiedSegmentHours(
   const validCandidates = STANDARD_SEGMENT_CANDIDATES_H.filter((segH) => {
     if (segH > totalHours) return false;
     const segCount = Math.ceil(totalHours / segH);
-    if (segCount < 3 || segCount > 400) return false;
-    if (isMssql && isExpress && dailyBytesMaxLog > 0) {
+    if (segCount < 3 || segCount > maxSegments) return false;
+    if (isMssql && Number.isFinite(sqlLimitGb) && dailyBytesMaxLog > 0) {
       const segMdfGb =
         ((dailyBytesMaxLog * (segH / 24) * factor) / (1024 * 1024) + 12) / 1024;
-      if (segMdfGb > 9.5) return false;
+      if (segMdfGb > sqlLimitGb * 0.95) return false;
     }
     return true;
   });
 
   if (validCandidates.length === 0) {
-    // Fallback: guarantee <= 400 segments and >= 3 segments
-    const minFor400 = Math.ceil(totalHours / 400);
+    // Fallback: stay within the segment count and keep at least 3 segments
+    const minHours = Math.ceil(totalHours / maxSegments);
     const maxFor3 = Math.max(1, Math.floor(totalHours / 3));
-    return Math.max(1, Math.min(maxFor3, Math.max(minFor400, 24)));
+    return Math.max(1, Math.min(maxFor3, Math.max(minHours, 24)));
   }
 
   // Prefer human-friendly periods keeping segment count in the sweet spot (10..60 segments)
@@ -162,42 +151,28 @@ export interface TagRowMetrics {
   smoothingSavedPct: number;
 }
 
+function toMb(bytesPerSec: number, retentionDays: number, headroomPct: number): number {
+  const factor = 1 + Math.max(0, headroomPct || 0) / 100;
+  return (bytesPerSec * 86400 * Math.max(1, retentionDays) * factor) / MB;
+}
+
 export function estimateUnifiedTagRowMetrics(
   tag: UnifiedTag,
   perEntryBytes: number,
   retentionDays: number,
   headroomPct: number
 ): TagRowMetrics {
-  const count = Math.max(0, Math.floor(tag.count || 0));
-  const cycleSec = Math.max(0.01, tag.cycleSec || 1);
-  const cycleFactor = Math.max(1, tag.cycleFactor || 1);
-  const baseRate =
-    tag.mode === 'cyclic'
-      ? 1 / (cycleSec * cycleFactor)
-      : Math.max(0, tag.entriesPerSec || 0);
-  const smoothFactor = calculateSmoothingAndLimitsFactor({
-    loggingMode: tag.mode,
-    cycleSec,
-    cycleFactor,
-    smoothingMode: tag.smoothingMode,
-    smoothingDelta: tag.smoothingDelta,
-    limitScope: tag.limitScope,
-    maxTimeSec: tag.maxTimeSec,
-    minTimeSec: tag.minTimeSec,
-  });
-  const effectiveRate = baseRate * smoothFactor * count;
-  const bytesPerRec = getDataTypeBytes(tag.dataType, perEntryBytes);
-  const factor = 1 + Math.max(0, headroomPct || 0) / 100;
-  const totalBytes = effectiveRate * 86400 * Math.max(1, retentionDays) * bytesPerRec * factor;
+  const base = unifiedBaseRate(tag);
+  const rate = unifiedLoggingRate(tag);
   const hasSmoothing =
     (Boolean(tag.smoothingMode) && tag.smoothingMode !== 'no_smoothing') ||
     (Boolean(tag.limitScope) && tag.limitScope !== 'no_limits');
 
   return {
-    ratePerSec: effectiveRate,
-    totalMb: totalBytes / (1024 * 1024),
+    ratePerSec: rate * tagCount(tag),
+    totalMb: toMb(unifiedTagBytesPerSec(tag, perEntryBytes), retentionDays, headroomPct),
     hasSmoothing,
-    smoothingSavedPct: Math.max(0, Math.round((1 - smoothFactor) * 100)),
+    smoothingSavedPct: base > 0 ? Math.max(0, Math.round((1 - rate / base) * 100)) : 0,
   };
 }
 
@@ -206,14 +181,10 @@ export function estimateComfortTagRowMetrics(
   format: ComfortLogFormat,
   retentionDays: number
 ): TagRowMetrics {
-  const count = Math.max(0, Math.floor(tag.count || 0));
-  const cycleSec = Math.max(0.5, tag.cycleSec || 1);
-  const rate = tag.mode === 'cyclic' ? (1 / cycleSec) * count : 0.2 * count;
-  const bytesPerRec = getComfortDataTypeBytes(tag.dataType, format);
-  const totalBytes = rate * 86400 * Math.max(1, retentionDays) * bytesPerRec;
+  const rate = comfortLoggingRate(tag) * tagCount(tag);
   return {
     ratePerSec: rate,
-    totalMb: totalBytes / (1024 * 1024),
+    totalMb: toMb(rate * getComfortDataTypeBytes(tag.dataType, format), retentionDays, 0),
     hasSmoothing: false,
     smoothingSavedPct: 0,
   };
@@ -224,17 +195,21 @@ export function estimateProTagRowMetrics(
   retentionDays: number,
   headroomPct: number
 ): TagRowMetrics {
-  const count = Math.max(0, Math.floor(tag.count || 0));
-  const cycleSec = Math.max(0.1, tag.cycleSec || 1);
-  const rate = (1 / cycleSec) * count;
-  const isFast = cycleSec <= 60;
-  const bytesPerRec = isFast ? 16 : tag.dataType === 'String' ? 80 : 32;
-  const factor = 1 + Math.max(0, headroomPct || 0) / 100;
-  const totalBytes = rate * 86400 * Math.max(1, retentionDays) * bytesPerRec * factor;
+  const rate = proLoggingRate(tag) * tagCount(tag);
+  const bytes = getProDataTypeBytes(tag.dataType, isProFastTag(tag) ? 'fast' : 'slow');
   return {
     ratePerSec: rate,
-    totalMb: totalBytes / (1024 * 1024),
+    totalMb: toMb(rate * bytes, retentionDays, headroomPct),
     hasSmoothing: false,
     smoothingSavedPct: 0,
   };
+}
+
+/** Rate for tables and KPI tiles: slow Comfort logs need more digits than "0.0". */
+export function formatRate(ratePerSec: number): string {
+  if (!Number.isFinite(ratePerSec) || ratePerSec <= 0) return '0';
+  if (ratePerSec >= 100) return ratePerSec.toFixed(0);
+  if (ratePerSec >= 1) return ratePerSec.toFixed(1);
+  if (ratePerSec >= 0.01) return ratePerSec.toFixed(2);
+  return ratePerSec.toFixed(4);
 }

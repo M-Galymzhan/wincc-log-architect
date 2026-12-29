@@ -16,10 +16,11 @@ import {
   createId,
 } from '../../lib/types';
 import {
-  calculateDataReductionFactor,
+  smoothingSavedPct,
   checkTagCompatibility,
 } from '../../lib/calculator/smoothingEngine';
 import { translations } from '../../lib/i18n';
+import type { ProjectContextValue } from '../../hooks/useProjectStore';
 import { ImportTagsModal } from '../ImportTagsModal';
 import { BulkAddModal } from '../BulkAddModal';
 import { SelectDataLogModal } from '../SelectDataLogModal';
@@ -33,6 +34,10 @@ import { TagDataTable, TagDataTableColumn } from '../workbench/TagDataTable';
 import { KpiMetricCard, KpiStatGrid } from '../workbench/KpiRail';
 import { SmoothingImpactChart } from '../charts/SmoothingImpactChart';
 import { convertToMasterTags, ParsedTagItem } from '../../lib/tagImporter';
+import { buildBulkRows } from '../../lib/bulkTags';
+import { masterBaseRate, masterLoggingRate } from '../../lib/calculator/loggingRates';
+import { formatRate } from '../../lib/calculator/sizingHelpers';
+import { importToast } from '../ImportTagsModal';
 import {
   generateTiaPortalCsv,
   generateTiaPortalXlsx,
@@ -60,8 +65,9 @@ interface MasterTagsTabProps {
   unifiedDataLogs: UnifiedDataLogConfig[];
   comfortDataLogs: ComfortDataLogConfig[];
   lang: Language;
-  onShowToast?: (message: string, type?: ToastMessage['type'], undoAction?: () => void) => void;
-  onUndo?: () => void;
+  onShowToast: (message: string, type?: ToastMessage['type']) => void;
+  /** Changes the project in one undo step and offers to undo it in the toast. */
+  onApply: ProjectContextValue['updateProject'];
 }
 
 const DATA_TYPES: TagDataType[] = ['Real', 'LReal', 'DInt', 'Int', 'Bool', 'String'];
@@ -78,9 +84,17 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
     comfortDataLogs,
     lang,
     onShowToast,
-    onUndo,
+    onApply,
   }) => {
     const t = translations[lang];
+    const applyTags = useCallback(
+      (
+        updater: (prev: MasterLoggingTag[]) => MasterLoggingTag[],
+        message: string,
+        type?: ToastMessage['type']
+      ) => onApply((p) => ({ ...p, masterTags: updater(p.masterTags) }), message, type),
+      [onApply]
+    );
     const [modeFilter, setModeFilter] = useState<string>('all');
     const [smoothingFilter, setSmoothingFilter] = useState<string>('all');
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -110,19 +124,22 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
 
     const handleDeleteTag = useCallback(
       (id: string) => {
-        setMasterTags((prev) => prev.filter((tag) => tag.id !== id));
         if (editingId === id) setEditingId(null);
-        onShowToast?.(lang === 'ru' ? 'Тег удален' : 'Tag removed', 'info', onUndo);
+        applyTags(
+          (prev) => prev.filter((tag) => tag.id !== id),
+          lang === 'ru' ? 'Тег удалён' : 'Tag removed',
+          'info'
+        );
       },
-      [setMasterTags, editingId, onShowToast, lang, onUndo]
+      [applyTags, editingId, lang]
     );
 
     const handleAddTag = () => {
       const next: MasterLoggingTag = {
         id: createId('mt'),
         name: `Log_Tag_${masterTags.length + 1}`,
-        processTag: `DB100_Signal_${masterTags.length + 1}`,
-        description: lang === 'ru' ? 'Новый архивный тег' : 'New logging tag',
+        processTag: '',
+        description: '',
         dataType: 'Real',
         loggingMode: 'cyclic',
         cycleSec: 1,
@@ -139,8 +156,10 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
 
     const handleImportTags = (parsed: ParsedTagItem[], mode: 'append' | 'replace') => {
       const converted = convertToMasterTags(parsed);
-      setMasterTags((prev) => (mode === 'replace' ? converted : [...prev, ...converted]));
-      onShowToast?.(t.importToastSuccess.replace('{n}', String(converted.length)), 'success', onUndo);
+      applyTags(
+        (prev) => (mode === 'replace' ? converted : [...prev, ...converted]),
+        importToast(converted.length, [], lang)
+      );
     };
 
     const handleBulkAdd = (params: {
@@ -152,48 +171,25 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
       asGroup?: boolean;
     }) => {
       const targetLogName = unifiedDataLogs[0]?.name || 'Process_DataLog';
-      if (params.asGroup !== false) {
-        setMasterTags((prev) => [
-          ...prev,
-          {
-            id: createId('mt'),
-            name: `${params.prefix}Group`,
-            processTag: `DB100_${params.prefix}`,
-            description: `${params.prefix} (${params.count}x)`,
-            dataType: params.dataType || 'Real',
-            loggingMode: params.mode,
-            cycleSec: params.cycleSec,
-            cycleFactor: 1,
-            smoothingMode: 'no_smoothing',
-            limitScope: 'no_limits',
-            compressionMode: 'no_compression',
-            count: params.count,
-            targetLogName,
-          },
-        ]);
-      } else {
-        const limit = Math.min(params.count, 500);
-        const batch: MasterLoggingTag[] = Array.from({ length: limit }, (_, idx) => ({
-          id: createId('mt'),
-          name: `${params.prefix}${idx + 1}`,
-          processTag: `DB100_${params.prefix}${idx + 1}`,
-          description: `${params.prefix}${idx + 1}`,
-          dataType: params.dataType || 'Real',
-          loggingMode: params.mode,
-          cycleSec: params.cycleSec,
-          cycleFactor: 1,
-          smoothingMode: 'no_smoothing',
-          limitScope: 'no_limits',
-          compressionMode: 'no_compression',
-          count: 1,
-          targetLogName,
-        }));
-        setMasterTags((prev) => [...prev, ...batch]);
-      }
-      onShowToast?.(
-        lang === 'ru' ? `Добавлено мастер-тегов: ${params.count}` : `Added ${params.count} master tags`,
-        'success',
-        onUndo
+      const rows = buildBulkRows<MasterLoggingTag>(params, ({ name, count }) => ({
+        id: createId('mt'),
+        name,
+        processTag: '',
+        description: '',
+        dataType: params.dataType || 'Real',
+        loggingMode: params.mode,
+        cycleSec: params.cycleSec,
+        cycleFactor: 1,
+        smoothingMode: 'no_smoothing',
+        limitScope: 'no_limits',
+        compressionMode: 'no_compression',
+        count,
+        targetLogName,
+      }));
+      const added = rows.reduce((sum, row) => sum + row.count, 0);
+      applyTags(
+        (prev) => [...prev, ...rows],
+        lang === 'ru' ? `Добавлено мастер-тегов: ${added}` : `Added ${added} master tags`
       );
     };
 
@@ -223,15 +219,8 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
       masterTags.forEach((tag) => {
         const qty = Math.max(1, tag.count || 1);
         totalInstances += qty;
-        const baseRate =
-          tag.loggingMode === 'cyclic'
-            ? 1 / Math.max(0.01, (tag.cycleSec || 1) * (tag.cycleFactor || 1))
-            : tag.loggingMode === 'onchange'
-              ? 0.2
-              : 0.05;
-        const factor = calculateDataReductionFactor(tag);
-        rawRate += baseRate * qty;
-        effectiveRate += baseRate * factor * qty;
+        rawRate += masterBaseRate(tag) * qty;
+        effectiveRate += masterLoggingRate(tag) * qty;
         if (
           (tag.smoothingMode && tag.smoothingMode !== 'no_smoothing') ||
           (tag.limitScope && tag.limitScope !== 'no_limits')
@@ -264,7 +253,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
         {
           key: 'name',
           header: lang === 'ru' ? 'Имя тега / Описание' : 'Tag Name / Description',
-          widthClass: 'min-w-[190px]',
+          widthClass: 'min-w-[180px]',
           render: (tag) => (
             <div className="min-w-0">
               <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -279,7 +268,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
         {
           key: 'dataType',
           header: lang === 'ru' ? 'Тип' : 'Type',
-          widthClass: 'w-24',
+          widthClass: 'w-24 min-w-[92px]',
           render: (tag) => (
             <select
               value={tag.dataType}
@@ -330,7 +319,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
         {
           key: 'count',
           header: lang === 'ru' ? 'Кол-во' : 'Qty',
-          widthClass: 'w-24',
+          widthClass: 'w-24 min-w-[92px]',
           render: (tag) => (
             <NumericInput
               compact
@@ -347,8 +336,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           header: lang === 'ru' ? 'Сглаживание' : 'Smoothing',
           widthClass: 'w-32',
           render: (tag) => {
-            const factor = calculateDataReductionFactor(tag);
-            const pct = Math.max(0, Math.round((1 - factor) * 100));
+            const pct = smoothingSavedPct(tag);
             return (
               <button
                 type="button"
@@ -388,31 +376,27 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           header: lang === 'ru' ? 'Совместимость' : 'Platforms',
           widthClass: 'w-32',
           render: (tag) => {
-            const cmfCompat = checkTagCompatibility(tag, 'comfort');
-            const hasCmfWarn = cmfCompat.status !== 'full';
-            const cmfTitle = hasCmfWarn
-              ? lang === 'ru'
-                ? cmfCompat.reasonsRu[0]
-                : cmfCompat.reasonsEn[0]
-              : 'Comfort OK';
             return (
               <div className="flex items-center gap-1 font-mono text-[10px] font-semibold">
-                <span className="px-1.5 py-0.5 rounded bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6]">
-                  UNI
-                </span>
-                <span
-                  title={cmfTitle}
-                  className={`px-1.5 py-0.5 rounded ${
-                    hasCmfWarn
-                      ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300'
-                      : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                  }`}
-                >
-                  {hasCmfWarn ? 'CMF!' : 'CMF'}
-                </span>
-                <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300">
-                  PRO
-                </span>
+                {(['unified', 'comfort', 'professional'] as const).map((platform) => {
+                  const compat = checkTagCompatibility(tag, platform);
+                  const isFull = compat.status === 'full';
+                  const short = { unified: 'UNI', comfort: 'CMF', professional: 'PRO' }[platform];
+                  const reasons = lang === 'ru' ? compat.reasonsRu : compat.reasonsEn;
+                  return (
+                    <span
+                      key={platform}
+                      title={isFull ? `${short}: OK` : reasons.join(' ')}
+                      className={`px-1.5 py-0.5 rounded ${
+                        isFull
+                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300'
+                      }`}
+                    >
+                      {isFull ? short : `${short}!`}
+                    </span>
+                  );
+                })}
               </div>
             );
           },
@@ -436,7 +420,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                 type="button"
                 onClick={() => handleDeleteTag(tag.id)}
                 aria-label={lang === 'ru' ? `Удалить ${tag.name}` : `Delete ${tag.name}`}
-                className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -452,11 +436,11 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
         <KpiMetricCard
           lang={lang}
           label={lang === 'ru' ? 'Эффективная скорость записи' : 'Effective Write Rate'}
-          value={`${stats.effectiveRate.toFixed(1)} ${lang === 'ru' ? 'зап/с' : 'rec/s'}`}
+          value={`${formatRate(stats.effectiveRate)} ${lang === 'ru' ? 'зап/с' : 'rec/s'}`}
           sublabel={
             lang === 'ru'
-              ? `Экономия сглаживанием: -${stats.savedPct}% (от ${stats.rawRate.toFixed(1)} зап/с)`
-              : `Smoothing reduction: -${stats.savedPct}% (from ${stats.rawRate.toFixed(1)} rec/s)`
+              ? `Сглаживание и пределы: -${stats.savedPct}%, оценка (от ${formatRate(stats.rawRate)} зап/с)`
+              : `Smoothing and limits: -${stats.savedPct}%, estimate (from ${formatRate(stats.rawRate)} rec/s)`
           }
           status="safe"
         />
@@ -465,12 +449,12 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           items={[
             {
               label: lang === 'ru' ? 'Всего экземпляров' : 'Total Tag Instances',
-              value: stats.totalInstances.toLocaleString(),
+              value: stats.totalInstances.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US'),
               tone: 'accent',
             },
             {
-              label: lang === 'ru' ? 'Тегов со сжатием' : 'Smoothed Tags',
-              value: stats.smoothedCount.toLocaleString(),
+              label: lang === 'ru' ? 'Тегов со сглаживанием' : 'Smoothed Tags',
+              value: stats.smoothedCount.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US'),
             },
             {
               label: lang === 'ru' ? 'Строк в таблице' : 'Master Rows',
@@ -500,7 +484,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           lang={lang}
           kpiRail={kpiRail}
           mobileSummaryPrimaryLabel={lang === 'ru' ? 'Эфф. скорость' : 'Effective Rate'}
-          mobileSummaryPrimaryValue={`${stats.effectiveRate.toFixed(1)}/s`}
+          mobileSummaryPrimaryValue={`${formatRate(stats.effectiveRate)}/s`}
           mobileSummarySecondaryLabel={lang === 'ru' ? 'Экономия' : 'Saved'}
           mobileSummarySecondaryValue={`-${stats.savedPct}%`}
           warningCount={stats.comfortIssueCount}
@@ -528,12 +512,12 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                     opts
                   );
                   downloadXlsxFile(bytes, 'TIA_Master_Logging_Tags.xlsx');
-                  onShowToast?.(t.toastExportXlsx, 'success');
+                  onShowToast(t.toastExportXlsx, 'success');
                 }}
                 onExportCsv={() => {
                   const csv = generateTiaPortalCsv('master_tags', masterTags, 'Process_DataLog');
                   downloadFile(csv, 'TIA_Master_Logging_Tags.csv');
-                  onShowToast?.(t.toastExportCsv, 'success');
+                  onShowToast(t.toastExportCsv, 'success');
                 }}
               />
             </div>
@@ -677,7 +661,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                   value: smoothingFilter,
                   onChange: setSmoothingFilter,
                   options: [
-                    { value: 'all', label: lang === 'ru' ? 'Любое сжатие' : 'Any smoothing' },
+                    { value: 'all', label: lang === 'ru' ? 'Любое сглаживание' : 'Any smoothing' },
                     { value: 'smoothed', label: lang === 'ru' ? 'Со сглаживанием' : 'Smoothed only' },
                     { value: 'raw', label: lang === 'ru' ? 'Без сглаживания' : 'Unsmoothed only' },
                   ],
@@ -710,11 +694,10 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
               }}
               onBulkDelete={(ids) => {
                 const idSet = new Set(ids);
-                setMasterTags((prev) => prev.filter((tag) => !idSet.has(tag.id)));
-                onShowToast?.(
+                applyTags(
+                  (prev) => prev.filter((tag) => !idSet.has(tag.id)),
                   lang === 'ru' ? `Удалено строк: ${ids.length}` : `Deleted ${ids.length} rows`,
-                  'info',
-                  onUndo
+                  'info'
                 );
               }}
             />
@@ -793,20 +776,31 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                 </div>
 
                 <NumericInput
-                  label={lang === 'ru' ? 'Цикл (с)' : 'Cycle (s)'}
-                  value={editingTag.cycleSec}
-                  min={0.01}
-                  unit="s"
-                  onChange={(val) => handleUpdateTag(editingTag.id, { cycleSec: val })}
-                />
-
-                <NumericInput
                   label={lang === 'ru' ? 'Кол-во' : 'Count'}
                   value={editingTag.count}
                   min={1}
                   integer
                   onChange={(val) => handleUpdateTag(editingTag.id, { count: val })}
                 />
+
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="mt-log" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {lang === 'ru' ? 'Журнал' : 'Data log'}
+                  </label>
+                  <input
+                    id="mt-log"
+                    type="text"
+                    list="mt-log-names"
+                    value={editingTag.targetLogName ?? ''}
+                    onChange={(e) => handleUpdateTag(editingTag.id, { targetLogName: e.target.value })}
+                    className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
+                  />
+                  <datalist id="mt-log-names">
+                    {[...new Set([...unifiedDataLogs, ...comfortDataLogs].map((log) => log.name))].map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -852,33 +846,98 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                 </div>
               </div>
 
-              {editingTag.smoothingMode &&
-                editingTag.smoothingMode !== 'no_smoothing' &&
-                editingTag.smoothingMode !== 'compare_values' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800">
-                    <NumericInput
-                      compact
-                      label={lang === 'ru' ? 'Зона нечувств. (Delta)' : 'Deadband (Delta)'}
-                      value={editingTag.smoothingDelta ?? 1}
-                      min={0}
-                      onChange={(val) => handleUpdateTag(editingTag.id, { smoothingDelta: val })}
-                    />
+              <div className="grid grid-cols-2 gap-3">
+                <NumericInput
+                  label={
+                    editingTag.loggingMode === 'cyclic'
+                      ? lang === 'ru'
+                        ? 'Цикл архивации'
+                        : 'Logging cycle'
+                      : lang === 'ru'
+                        ? 'Цикл опроса'
+                        : 'Acquisition cycle'
+                  }
+                  value={editingTag.cycleSec || 1}
+                  min={0.01}
+                  unit="s"
+                  onChange={(val) => handleUpdateTag(editingTag.id, { cycleSec: val })}
+                />
+                {editingTag.loggingMode === 'cyclic' ? (
+                  <NumericInput
+                    label={lang === 'ru' ? 'Множитель цикла' : 'Cycle factor'}
+                    value={editingTag.cycleFactor ?? 1}
+                    min={1}
+                    max={32767}
+                    integer
+                    onChange={(val) => handleUpdateTag(editingTag.id, { cycleFactor: val })}
+                  />
+                ) : (
+                  <NumericInput
+                    label={
+                      editingTag.loggingMode === 'onchange'
+                        ? lang === 'ru'
+                          ? 'Изменений в секунду'
+                          : 'Changes per second'
+                        : lang === 'ru'
+                          ? 'Срабатываний в секунду'
+                          : 'Triggers per second'
+                    }
+                    value={masterBaseRate(editingTag)}
+                    min={0}
+                    unit="/s"
+                    helperText={
+                      editingTag.changeRatePerSec
+                        ? undefined
+                        : lang === 'ru'
+                          ? 'Оценка, замените своим значением'
+                          : 'Estimate, enter your own value'
+                    }
+                    onChange={(val) =>
+                      handleUpdateTag(editingTag.id, { changeRatePerSec: val > 0 ? val : undefined })
+                    }
+                  />
+                )}
+              </div>
+
+              {editingTag.loggingMode !== 'ondemand' && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {editingTag.smoothingMode &&
+                      !['no_smoothing', 'compare_values'].includes(editingTag.smoothingMode) && (
+                        <NumericInput
+                          compact
+                          label={lang === 'ru' ? 'Зона нечувств. (Delta)' : 'Deadband (Delta)'}
+                          value={editingTag.smoothingDelta ?? 1}
+                          min={0}
+                          onChange={(val) => handleUpdateTag(editingTag.id, { smoothingDelta: val })}
+                        />
+                      )}
                     <NumericInput
                       compact
                       label={lang === 'ru' ? 'Мин. интервал (с)' : 'Min time (s)'}
                       value={editingTag.minTimeSec ?? 0}
                       min={0}
-                      onChange={(val) => handleUpdateTag(editingTag.id, { minTimeSec: val })}
+                      onChange={(val) =>
+                        handleUpdateTag(editingTag.id, { minTimeSec: val > 0 ? val : undefined })
+                      }
                     />
                     <NumericInput
                       compact
                       label={lang === 'ru' ? 'Макс. интервал (с)' : 'Max time (s)'}
-                      value={editingTag.maxTimeSec ?? 60}
+                      value={editingTag.maxTimeSec ?? 0}
                       min={0}
-                      onChange={(val) => handleUpdateTag(editingTag.id, { maxTimeSec: val })}
+                      onChange={(val) =>
+                        handleUpdateTag(editingTag.id, { maxTimeSec: val > 0 ? val : undefined })
+                      }
                     />
                   </div>
-                )}
+                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                    {lang === 'ru'
+                      ? `0 отключает интервал. В журнал попадёт около ${formatRate(masterLoggingRate(editingTag))} зап/с на тег. Доля после сглаживания принята как оценка: точная зависит от шума сигнала.`
+                      : `0 disables the interval. About ${formatRate(masterLoggingRate(editingTag))} rec/s per tag reach the log. The share left after smoothing is an estimate and depends on signal noise.`}
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1">
@@ -895,9 +954,13 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                   >
                     <option value="no_limits">{lang === 'ru' ? 'Без ограничений' : 'No limits'}</option>
                     <option value="within_limits">{lang === 'ru' ? 'Внутри диапазона' : 'Within limits'}</option>
+                    <option value="within_or_equal">{lang === 'ru' ? 'Внутри, включая границы' : 'Within or equal'}</option>
                     <option value="outside_limits">{lang === 'ru' ? 'Вне диапазона' : 'Outside limits'}</option>
+                    <option value="outside_or_equal">{lang === 'ru' ? 'Вне, включая границы' : 'Outside or equal'}</option>
                     <option value="greater">{lang === 'ru' ? 'Больше порога' : 'Greater than'}</option>
+                    <option value="greater_or_equal">{lang === 'ru' ? 'Больше или равно' : 'Greater or equal'}</option>
                     <option value="less">{lang === 'ru' ? 'Меньше порога' : 'Less than'}</option>
+                    <option value="less_or_equal">{lang === 'ru' ? 'Меньше или равно' : 'Less or equal'}</option>
                   </select>
                 </div>
 
@@ -916,17 +979,85 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                     className="w-full min-h-[40px] px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524]"
                   >
                     <option value="no_compression">{lang === 'ru' ? 'Нет' : 'None'}</option>
-                    <option value="average">{lang === 'ru' ? 'Среднее (Avg)' : 'Average'}</option>
+                    <option value="average">{lang === 'ru' ? 'Среднее (Average)' : 'Average'}</option>
+                    <option value="time_average_stepped">Time average stepped</option>
                     <option value="minimum">Minimum</option>
+                    <option value="min_with_timestamp">Minimum with time stamp</option>
                     <option value="maximum">Maximum</option>
+                    <option value="max_with_timestamp">Maximum with time stamp</option>
                     <option value="sum">Sum</option>
-                    <option value="time_average_stepped">Time Average Stepped</option>
+                    <option value="end">End</option>
                   </select>
                 </div>
               </div>
 
+              {editingTag.limitScope && editingTag.limitScope !== 'no_limits' && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editingTag.useTagLimits)}
+                      onChange={(e) => handleUpdateTag(editingTag.id, { useTagLimits: e.target.checked })}
+                      className="w-4 h-4 accent-[#00646E]"
+                    />
+                    <span>{lang === 'ru' ? 'Брать пределы из тега HMI' : 'Use the limits of the HMI tag'}</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    {!editingTag.limitScope.startsWith('greater') && (
+                      <NumericInput
+                        compact
+                        label={lang === 'ru' ? 'Нижний предел' : 'Low limit'}
+                        value={editingTag.lowLimit ?? 0}
+                        onChange={(val) => handleUpdateTag(editingTag.id, { lowLimit: val })}
+                      />
+                    )}
+                    {!editingTag.limitScope.startsWith('less') && (
+                      <NumericInput
+                        compact
+                        label={lang === 'ru' ? 'Верхний предел' : 'High limit'}
+                        value={editingTag.highLimit ?? 0}
+                        onChange={(val) => handleUpdateTag(editingTag.id, { highLimit: val })}
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {editingTag.compressionMode && editingTag.compressionMode !== 'no_compression' && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="mt-source-log" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        {lang === 'ru' ? 'Исходный тег архива' : 'Source logging tag'}
+                      </label>
+                      <input
+                        id="mt-source-log"
+                        type="text"
+                        value={editingTag.sourceLog || ''}
+                        onChange={(e) => handleUpdateTag(editingTag.id, { sourceLog: e.target.value })}
+                        className="w-full min-h-[34px] px-2.5 py-1 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <NumericInput
+                      compact
+                      label={lang === 'ru' ? 'Задержка (с)' : 'Delay (s)'}
+                      value={editingTag.compressionDelaySec ?? 0}
+                      min={0}
+                      onChange={(val) =>
+                        handleUpdateTag(editingTag.id, { compressionDelaySec: val > 0 ? val : undefined })
+                      }
+                    />
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                    {lang === 'ru'
+                      ? 'Агрегация меняет записываемое значение, а не число записей: оно зависит от цикла. Чтобы журнал стал меньше, увеличьте цикл агрегированного тега.'
+                      : 'Aggregation changes the logged value, not the number of records: that depends on the cycle. Use a longer cycle for the aggregated tag to make the log smaller.'}
+                  </p>
+                </div>
+              )}
+
               {editingTag.loggingMode === 'ondemand' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800">
                   <div className="flex flex-col gap-1">
                     <label htmlFor="mt-trigger-mode" className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {lang === 'ru' ? 'Условие триггера' : 'Trigger edge'}
@@ -956,6 +1087,15 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                       className="w-full min-h-[36px] px-2.5 py-1 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                     />
                   </div>
+                  <NumericInput
+                    compact
+                    label={lang === 'ru' ? 'Бит триггера' : 'Trigger bit'}
+                    value={editingTag.triggerBit ?? 0}
+                    min={0}
+                    max={63}
+                    integer
+                    onChange={(val) => handleUpdateTag(editingTag.id, { triggerBit: val })}
+                  />
                 </div>
               )}
             </div>
@@ -1052,9 +1192,8 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           confirmLabel={lang === 'ru' ? 'Очистить' : 'Clear'}
           cancelLabel={t.btnCancel}
           onConfirm={() => {
-            setMasterTags([]);
             setEditingId(null);
-            onShowToast?.(lang === 'ru' ? 'Мастер-теги очищены' : 'Master tags cleared', 'info', onUndo);
+            applyTags(() => [], lang === 'ru' ? 'Мастер-теги очищены' : 'Master tags cleared', 'info');
           }}
         />
       </>

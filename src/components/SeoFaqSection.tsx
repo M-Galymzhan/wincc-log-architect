@@ -3,12 +3,21 @@
 import React from 'react';
 import { Language } from '../lib/types';
 import { translations } from '../lib/i18n';
+import { SOURCE_DOCUMENTS, SourceId } from '../lib/calculator/siemensLimits';
 import { HelpCircle, BookOpen, ExternalLink, Calculator } from 'lucide-react';
 
 export interface RouteFaqItem {
   question: string;
   answer: string;
 }
+
+const DOCUMENTS: SourceId[] = [
+  'unified_logging_v17',
+  'unified_migration_v18',
+  'comfort_logging_guide',
+  'comfort_v21',
+  'sql_segments_200',
+];
 
 interface SeoFaqSectionProps {
   lang: Language;
@@ -54,31 +63,12 @@ export const SeoFaqSection: React.FC<SeoFaqSectionProps> = React.memo(
       },
     ];
 
-    const siosRefs = [
-      {
-        href: 'https://support.industry.siemens.com/cs/document/109782859/',
-        title:
-          lang === 'ru'
-            ? 'SIOS 109782859: SIMATIC WinCC Unified System, архивирование (Logging)'
-            : 'SIOS 109782859: SIMATIC WinCC Unified System - Logging',
-        source: 'Siemens Industry Online Support',
-      },
-      {
-        href: 'https://support.industry.siemens.com/cs/document/109828368/',
-        title:
-          lang === 'ru'
-            ? 'SIOS 109828368: SIMATIC WinCC Unified V19 System Manual (лимиты панелей и PC RT)'
-            : 'SIOS 109828368: SIMATIC WinCC Unified V19 System Manual (Panel & PC RT limits)',
-        source: 'Siemens Industry Online Support',
-      },
-      {
-        href: 'https://support.industry.siemens.com/cs/document/109746939/',
-        title:
-          lang === 'ru'
-            ? 'SIOS 109746939: Архивирование переменных и тревог в WinCC (TIA Portal)'
-            : 'SIOS 109746939: Logging Process Values and Alarms with WinCC (TIA Portal)',
-        source: 'Siemens Industry Online Support',
-      },
+    const references = [
+      ...DOCUMENTS.map((id) => ({
+        href: SOURCE_DOCUMENTS[id].url!,
+        title: lang === 'ru' ? SOURCE_DOCUMENTS[id].titleRu : SOURCE_DOCUMENTS[id].titleEn,
+        source: 'Siemens',
+      })),
       {
         href: 'https://www.isa.org/standards-and-publications/isa-standards/isa-standards-committees/isa18',
         title:
@@ -158,7 +148,7 @@ export const SeoFaqSection: React.FC<SeoFaqSectionProps> = React.memo(
           </div>
         </div>
 
-        {/* Verified Siemens SIOS & Standard References */}
+        {/* Main documents; the full list is in the table of limits */}
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
@@ -167,7 +157,7 @@ export const SeoFaqSection: React.FC<SeoFaqSectionProps> = React.memo(
             </h3>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {siosRefs.map((ref, idx) => (
+            {references.map((ref, idx) => (
               <a
                 key={idx}
                 href={ref.href}

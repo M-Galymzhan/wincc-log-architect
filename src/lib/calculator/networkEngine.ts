@@ -1,10 +1,13 @@
 import { NetworkMetrics, UnifiedTag, ComfortTag, ProfessionalTag, TagDataType } from '../types';
+import {
+  comfortLoggingRate,
+  isProFastTag,
+  proLoggingRate,
+  tagCount,
+  unifiedBaseRate,
+} from './loggingRates';
 
 const ITEMS_PER_PDU = 8;
-
-function safeFinite(val: number | undefined, fallback: number): number {
-  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
-}
 
 function getPayloadBytes(dataType?: TagDataType): number {
   switch (dataType) {
@@ -24,83 +27,50 @@ function getPayloadBytes(dataType?: TagDataType): number {
   }
 }
 
-export function calculateUnifiedNetwork(tags: UnifiedTag[]): NetworkMetrics {
-  let totalEntriesPerSec = 0;
-  let totalWireBytesPerSec = 0;
+interface NetworkRow {
+  /** Values per second for all instances of the row. */
+  rate: number;
+  wireBytesPerSample: number;
+}
 
-  tags.forEach((tag) => {
-    const count = Math.max(0, Math.floor(safeFinite(tag.count, 0)));
-    if (count === 0) return;
-
-    let rate = 0;
-    if (tag.mode === 'cyclic') {
-      const effectiveCycle = Math.max(
-        0.01,
-        safeFinite(tag.cycleSec, 1) * Math.max(1, safeFinite(tag.cycleFactor, 1))
-      );
-      rate = 1 / effectiveCycle;
-    } else if (tag.mode === 'ondemand') {
-      rate = Math.max(0, safeFinite(tag.entriesPerSec, 0.02));
-    } else {
-      rate = Math.max(0, safeFinite(tag.entriesPerSec, 0.0167));
-    }
-
-    // Industrial Ethernet + S7comm-plus / OPC UA Binary overhead per item (~8 items/PDU)
-    const wireBytesPerSample = getPayloadBytes(tag.dataType) + 24;
-
-    totalEntriesPerSec += rate * count;
-    totalWireBytesPerSec += rate * count * wireBytesPerSample;
+function sumNetwork(rows: NetworkRow[]): NetworkMetrics {
+  let entries = 0;
+  let bytes = 0;
+  rows.forEach((row) => {
+    entries += row.rate;
+    bytes += row.rate * row.wireBytesPerSample;
   });
+  return formatNetworkMetrics(entries, bytes);
+}
 
-  return formatNetworkMetrics(totalEntriesPerSec, totalWireBytesPerSec);
+/** The panel polls the PLC before smoothing, so the base rate is used here on purpose. */
+export function calculateUnifiedNetwork(tags: UnifiedTag[]): NetworkMetrics {
+  return sumNetwork(
+    tags.map((tag) => ({
+      rate: unifiedBaseRate(tag) * tagCount(tag),
+      // S7comm-plus / OPC UA overhead per item at about 8 items per PDU
+      wireBytesPerSample: getPayloadBytes(tag.dataType) + 24,
+    }))
+  );
 }
 
 export function calculateComfortNetwork(tags: ComfortTag[]): NetworkMetrics {
-  let totalEntriesPerSec = 0;
-  let totalWireBytesPerSec = 0;
-
-  tags.forEach((tag) => {
-    const count = Math.max(0, Math.floor(safeFinite(tag.count, 0)));
-    if (count === 0) return;
-
-    let rate = 0;
-    if (tag.mode === 'cyclic') {
-      const cycle = Math.max(0.01, safeFinite(tag.cycleSec, 1));
-      rate = 1 / cycle;
-    } else {
-      rate = 0.0167;
-    }
-
-    // Standard S7comm polling overhead (Comfort Panel PDU 240B, ~8 items/PDU -> payload + 28B overhead)
-    const wireBytesPerSample = getPayloadBytes(tag.dataType) + 28;
-
-    totalEntriesPerSec += rate * count;
-    totalWireBytesPerSec += rate * count * wireBytesPerSample;
-  });
-
-  return formatNetworkMetrics(totalEntriesPerSec, totalWireBytesPerSec);
+  return sumNetwork(
+    tags.map((tag) => ({
+      rate: comfortLoggingRate(tag) * tagCount(tag),
+      // S7comm polling overhead (240-byte PDU, about 8 items)
+      wireBytesPerSample: getPayloadBytes(tag.dataType) + 28,
+    }))
+  );
 }
 
 export function calculateProfessionalNetwork(tags: ProfessionalTag[]): NetworkMetrics {
-  let totalEntriesPerSec = 0;
-  let totalWireBytesPerSec = 0;
-
-  tags.forEach((tag) => {
-    const count = Math.max(0, Math.floor(safeFinite(tag.count, 0)));
-    if (count === 0) return;
-
-    const cycle = Math.max(0.01, safeFinite(tag.cycleSec, 1));
-    const rate = 1 / cycle;
-
-    const isFast = tag.archiveType ? tag.archiveType === 'fast' : cycle <= 60;
-    const overhead = isFast ? 24 : 30;
-    const wireBytesPerSample = getPayloadBytes(tag.dataType) + overhead;
-
-    totalEntriesPerSec += rate * count;
-    totalWireBytesPerSec += rate * count * wireBytesPerSample;
-  });
-
-  return formatNetworkMetrics(totalEntriesPerSec, totalWireBytesPerSec);
+  return sumNetwork(
+    tags.map((tag) => ({
+      rate: proLoggingRate(tag) * tagCount(tag),
+      wireBytesPerSample: getPayloadBytes(tag.dataType) + (isProFastTag(tag) ? 24 : 30),
+    }))
+  );
 }
 
 function formatNetworkMetrics(totalEntriesPerSec: number, totalWireBytesPerSec: number): NetworkMetrics {

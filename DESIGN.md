@@ -30,8 +30,8 @@ Minimalist Swiss/CAD industrial workbench.
 
 ## Typography
 
-- **Primary UI Sans:** `Geist Sans`, system sans fallback. Root `html` stays at browser default `16px`.
-- **Technical Data Mono:** `Geist Mono` with `font-variant-numeric: tabular-nums` exclusively for calculated numbers, cycles, MLFBs, file paths, and formulas.
+- **Primary UI Sans:** `Inter Variable` (bundled), system sans fallback. Root `html` stays at browser default `16px`.
+- **Technical Data Mono:** `JetBrains Mono Variable` (bundled) with `font-variant-numeric: tabular-nums` exclusively for calculated numbers, cycles, MLFBs, file paths, and formulas.
 - **Hierarchy:** Fixed rem scale (`h1` 1.25-1.5rem, `h2` 1.125rem, `h3` 0.9375rem, body 0.875rem, compact table/label 0.75rem minimum; no 9-10px unreadable micro-text).
 
 ## Layout Topology
@@ -44,5 +44,5 @@ Minimalist Swiss/CAD industrial workbench.
 Zero third-party charting dependencies. All visualizations render accessible inline SVG (`role="img"`, `aria-label`, `tabular-nums`):
 1. `StorageBreakdownBar` (Data Logs / Alarm Logs / Audit / Overhead / Free space).
 2. `FlashWearChart` (Projected lifespan across SLC / pSLC / MLC / TLC / QLC).
-3. `SqlCapGauge` (Per-segment MDF size vs SQL Express 10 GB cap and attached segment count vs 200).
+3. `SqlCapGauge` (Per-segment MDF size vs the SQL Server Express limit and attached segment count vs the recommended maximum).
 4. `SmoothingImpactChart` (Raw Cyclic vs Effective smoothed write rate in Master Tag Hub).

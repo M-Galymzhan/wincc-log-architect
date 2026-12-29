@@ -58,7 +58,6 @@ export interface TranslationDictionary {
   importDropHint: string;
   importDetectedTags: string;
   importToastError: string;
-  importToastSuccess: string;
   importModeOptionTitle: string;
   importModeAppend: string;
   importModeReplace: string;
@@ -156,9 +155,6 @@ export interface TranslationDictionary {
   networkStatusWarning: string;
   networkStatusCritical: string;
 
-  trafficSafe: string;
-  trafficWarn: string;
-  trafficCrit: string;
 
   flashLifeOverflow: string;
   flashLifeZeroWrites: string;
@@ -206,7 +202,7 @@ export const translations: Record<Language, TranslationDictionary> = {
     btnImportJson: 'Загрузить проект (JSON)',
     btnIndustryPresets: 'Отраслевые шаблоны',
     btnPrint: 'Печать / PDF',
-    btnReport: 'Отчет',
+    btnReport: 'Отчёт',
     btnTiaCheatSheet: 'Шпаргалка TIA',
 
     modeCyclic: 'Циклически',
@@ -237,10 +233,10 @@ export const translations: Record<Language, TranslationDictionary> = {
     exportTiaDropdownTitle: 'Формат экспорта TIA Portal',
     exportTiaXlsxLabel: 'Excel для TIA Portal (.xlsx)',
     exportTiaXlsxBadge: 'Рекомендуется',
-    exportTiaXlsxDesc: 'Листы Hmi Tags, Substitute Value Usage и Logging Config',
+    exportTiaXlsxDesc: 'Листы Hmi Tags, Substitute Value Usage и Logging Config (для обратного импорта)',
     exportTiaCsvLabel: 'Таблица CSV (UTF-8 BOM)',
     exportTiaCsvBadge: 'CSV',
-    exportTiaCsvDesc: 'Разделитель точка с запятой, совместим с Excel',
+    exportTiaCsvDesc: 'Все параметры архивации, разделитель точка с запятой',
 
     importModalTitle: 'Импорт тегов из TIA Portal',
     importModalSubtitle: 'Поддерживаются выгрузки Hmi Tags в форматах .xlsx, .xls и .csv',
@@ -248,7 +244,6 @@ export const translations: Record<Language, TranslationDictionary> = {
     importDropHint: 'Поддерживаются .xlsx, .xls, .csv (до 15 МБ, до 20 000 строк)',
     importDetectedTags: 'Найдено тегов:',
     importToastError: 'Не удалось разобрать файл',
-    importToastSuccess: 'Импортировано тегов: {n}',
     importModeOptionTitle: 'Действие при импорте',
     importModeAppend: 'Добавить к текущему списку',
     importModeReplace: 'Заменить текущий список',
@@ -279,8 +274,8 @@ export const translations: Record<Language, TranslationDictionary> = {
     cheatTipSegmentPeriod: 'Время одного сегмента (д.чч:мм:сс)',
     cheatTipRetention: 'Срок хранения архива (д.чч:мм:сс)',
     cheatTipStoragePathPc: 'Локальный каталог архивов на ПК WinCC Runtime',
-    cheatTipRecordsPerLog: 'Максимум записей в одном файле журнала',
-    cheatTipSequenceFiles: 'Число файлов в кольцевой последовательности',
+    cheatTipRecordsPerLog: 'Записей в одном сегменте журнала',
+    cheatTipSequenceFiles: 'Записей в сегменте × сегментов не больше лимита журнала',
     cheatTipFormat: 'Рекомендуется бинарный RDB на панелях Comfort',
     cheatTipProTotalDb: 'Суммарный объем MDF + LDF с учетом запаса',
     comfortHardwareLimitText: 'Windows CE 6.0 поддерживает SDHC до 32 ГБ (FAT32, файл <= 4 ГБ).',
@@ -310,7 +305,7 @@ export const translations: Record<Language, TranslationDictionary> = {
     proPeriodWeek: '1 неделя',
     proPeriodMonth: '1 месяц',
 
-    reportTitle: 'Инженерный отчет расчета архивов',
+    reportTitle: 'Инженерный отчёт по расчёту архивов',
     reportSubtitle: 'Спецификация хранилищ и параметров TIA Portal',
     reportViewActive: 'Текущая вкладка',
     reportViewAll: 'Все платформы',
@@ -326,7 +321,7 @@ export const translations: Record<Language, TranslationDictionary> = {
     reportStorageUsage: 'Заполнение носителя',
     reportFlashEndurance: 'Ресурс Flash',
     reportDeviceFormat: 'Устройство / формат',
-    reportRecordsPerLog: 'Записей в файле',
+    reportRecordsPerLog: 'Записей в сегменте',
     reportFilesCount: 'Сегментов всего',
     reportSqlEdition: 'Редакция SQL Server',
     reportTotalMdf: 'Базы данных MDF',
@@ -346,9 +341,6 @@ export const translations: Record<Language, TranslationDictionary> = {
     networkStatusWarning: 'Повышенная',
     networkStatusCritical: 'Перегрузка',
 
-    trafficSafe: 'Норма',
-    trafficWarn: 'Повышенная нагрузка',
-    trafficCrit: 'Превышен порог',
 
     flashLifeOverflow: 'Переполнение носителя',
     flashLifeZeroWrites: 'Нет записи',
@@ -358,22 +350,22 @@ export const translations: Record<Language, TranslationDictionary> = {
     toastExportCsv: 'Файл CSV сформирован',
 
     faqTitle: 'Частые вопросы',
-    methodologyHeading: 'Расчетные формулы и ограничения',
-    methodologyIntro: 'В калькуляторе используются справочные модели объема записей, сегментации и износа памяти из документации Siemens SIOS и стандарта ISA-18.2.',
-    siosRefTitle: 'Документация Siemens SIOS и стандарты',
+    methodologyHeading: 'Расчётные формулы и ограничения',
+    methodologyIntro: 'Лимиты и размеры записей взяты из документации Siemens, пороги тревог из ISA-18.2. Там, где Siemens не публикует число, стоит инженерная оценка: это отмечено в таблице источников.',
+    siosRefTitle: 'Документация Siemens и стандарты',
 
     formulaSqliteTitle: 'Сегмент SQLite WAL (шаг 4 МБ)',
-    formulaSqliteMath: 'Segment_MB = CEIL((Daily_Bytes * (Seg_Hours / 24) * 1.3) / 4 MB) * 4 MB',
-    formulaSqliteDesc: 'WinCC Unified выделяет сегменты SQLite блоками кратными 4 МБ (минимум 4 МБ), лимит до 400 сегментов на журнал.',
+    formulaSqliteMath: 'Segment = CEIL((Daily_MB * Hours / 24 * Headroom + 0.5 MB) / 4 MB) * 4 MB',
+    formulaSqliteDesc: 'Запись занимает около 80 Б (32 бита), 106 Б (64 бита) или 586 Б (текст), на сегмент добавляется 0,5 МБ. Во всех журналах рекомендуется до 1000 сегментов.',
     formulaFlashTitle: 'Оценка ресурса Flash (TBW)',
     formulaFlashMath: 'Years = (Capacity_GB * PE_Cycles) / (Daily_Written_GB * 365)',
-    formulaFlashDesc: 'Суточная запись считается по фактическим записанным байтам с коэффициентом WAL Write Amplification 1.5x.',
-    formulaComfortTitle: 'Файлы Comfort / RT Advanced',
-    formulaComfortMath: 'Files = CEIL((Entries_Per_Day * Days) / Records_Per_Log)',
-    formulaComfortDesc: 'Лимит записей на файл зависит от модели: KTP400 (10k), Comfort TP/KP700-2200 (50k), RT Advanced PC (500k).',
+    formulaFlashDesc: 'Суточная запись считается по записанным байтам с коэффициентом 1,5 для SQLite. Ресурс карты 2 ГБ взят из паспорта, для остальных носителей из выбранного класса NAND, поэтому срок остаётся оценкой.',
+    formulaComfortTitle: 'Журналы Comfort / RT Advanced',
+    formulaComfortMath: 'Days = MIN(Requested, Records_Per_Segment * Segments / Entries_Per_Day)',
+    formulaComfortDesc: 'Записей в сегменте × сегментов не больше лимита журнала: 10 000 (KTP400), 20 000 (7-12"), 50 000 (15-22"), 500 000 (RT Advanced).',
     formulaProTitle: 'Сегменты MS SQL (WinCC Pro / V7-V8)',
     formulaProMath: 'Fast (<= 60s): ~16 B | Slow (> 60s): 32-80 B | LDF = +25% MDF',
-    formulaProDesc: 'Ограничение SQL Server Express 10 ГБ проверяется для каждого отдельного файла сегмента .mdf; всего рекомендуется <= 200 сегментов.',
+    formulaProDesc: 'Предел SQL Server Express (10 ГБ до 2022, 50 ГБ в 2025) проверяется для каждого сегмента .mdf. Тревога занимает до 4000 Б. Рекомендуется до 200 подключённых сегментов.',
     formulaAlarmTitle: 'Нагрузка тревог ISA-18.2 / IEC 62682',
     formulaAlarmMath: '<= 6/ч норма | 6-12/ч управляемо | 12-30/ч тяжело | > 30/ч лавина',
     formulaAlarmDesc: 'Высокая частота тревог перегружает оператора и ускоряет износ носителя; требуется настройка гистерезиса и задержек.',
@@ -425,10 +417,10 @@ export const translations: Record<Language, TranslationDictionary> = {
     exportTiaDropdownTitle: 'TIA Portal Export Format',
     exportTiaXlsxLabel: 'TIA Portal Excel (.xlsx)',
     exportTiaXlsxBadge: 'Recommended',
-    exportTiaXlsxDesc: 'Hmi Tags, Substitute Value Usage, and Logging Config sheets',
+    exportTiaXlsxDesc: 'Sheets Hmi Tags, Substitute Value Usage, and Logging Config (for re-import)',
     exportTiaCsvLabel: 'CSV Table (UTF-8 BOM)',
     exportTiaCsvBadge: 'CSV',
-    exportTiaCsvDesc: 'Semicolon-delimited table compatible with Excel',
+    exportTiaCsvDesc: 'All logging parameters, semicolon-delimited',
 
     importModalTitle: 'Import Tags from TIA Portal',
     importModalSubtitle: 'Supports Hmi Tags exports in .xlsx, .xls, and .csv formats',
@@ -436,7 +428,6 @@ export const translations: Record<Language, TranslationDictionary> = {
     importDropHint: 'Accepts .xlsx, .xls, .csv (up to 15 MB, 20,000 rows)',
     importDetectedTags: 'Detected tags:',
     importToastError: 'Could not parse file',
-    importToastSuccess: 'Imported {n} tags',
     importModeOptionTitle: 'Import mode',
     importModeAppend: 'Append to existing list',
     importModeReplace: 'Replace existing list',
@@ -467,8 +458,8 @@ export const translations: Record<Language, TranslationDictionary> = {
     cheatTipSegmentPeriod: 'Single segment duration (d.hh:mm:ss)',
     cheatTipRetention: 'Total log retention period (d.hh:mm:ss)',
     cheatTipStoragePathPc: 'Local log directory on WinCC Runtime PC',
-    cheatTipRecordsPerLog: 'Maximum entries stored per log file',
-    cheatTipSequenceFiles: 'Number of log files in circular sequence',
+    cheatTipRecordsPerLog: 'Entries in one log segment',
+    cheatTipSequenceFiles: 'Records per segment × segments must stay within the log limit',
     cheatTipFormat: 'Binary RDB is recommended on Comfort Panels',
     cheatTipProTotalDb: 'Combined MDF + LDF footprint with headroom',
     comfortHardwareLimitText: 'Windows CE 6.0 supports SDHC up to 32 GB (FAT32, file <= 4 GB).',
@@ -514,7 +505,7 @@ export const translations: Record<Language, TranslationDictionary> = {
     reportStorageUsage: 'Storage usage',
     reportFlashEndurance: 'Flash lifespan',
     reportDeviceFormat: 'Device / format',
-    reportRecordsPerLog: 'Records per file',
+    reportRecordsPerLog: 'Records per segment',
     reportFilesCount: 'Total segments',
     reportSqlEdition: 'SQL Server edition',
     reportTotalMdf: 'MDF databases',
@@ -534,9 +525,6 @@ export const translations: Record<Language, TranslationDictionary> = {
     networkStatusWarning: 'Elevated',
     networkStatusCritical: 'Overload',
 
-    trafficSafe: 'Normal',
-    trafficWarn: 'Elevated load',
-    trafficCrit: 'Threshold exceeded',
 
     flashLifeOverflow: 'Storage overflow',
     flashLifeZeroWrites: 'No writes',
@@ -547,21 +535,21 @@ export const translations: Record<Language, TranslationDictionary> = {
 
     faqTitle: 'Frequently Asked Questions',
     methodologyHeading: 'Calculation Formulas & Limits',
-    methodologyIntro: 'Sizing models use reference byte footprints, segmentation limits, and endurance ratings from Siemens SIOS manuals and ANSI/ISA-18.2.',
-    siosRefTitle: 'Siemens SIOS Documentation & Standards',
+    methodologyIntro: 'Limits and entry sizes come from the Siemens documentation, alarm thresholds from ISA-18.2. Where Siemens publishes no figure, an engineering estimate is used and marked in the table of sources.',
+    siosRefTitle: 'Siemens documentation and standards',
 
     formulaSqliteTitle: 'SQLite WAL Segment (4 MB Step)',
-    formulaSqliteMath: 'Segment_MB = CEIL((Daily_Bytes * (Seg_Hours / 24) * 1.3) / 4 MB) * 4 MB',
-    formulaSqliteDesc: 'WinCC Unified allocates SQLite segment files in 4 MB increments (4 MB minimum), up to 400 segments per log.',
+    formulaSqliteMath: 'Segment = CEIL((Daily_MB * Hours / 24 * Headroom + 0.5 MB) / 4 MB) * 4 MB',
+    formulaSqliteDesc: 'An entry takes about 80 B (32-bit), 106 B (64-bit) or 586 B (text), plus 0.5 MB per segment. Up to 1,000 segments in all logs are recommended.',
     formulaFlashTitle: 'Flash Endurance (TBW)',
     formulaFlashMath: 'Years = (Capacity_GB * PE_Cycles) / (Daily_Written_GB * 365)',
-    formulaFlashDesc: 'Daily writes use actual raw bytes logged multiplied by a 1.5x SQLite WAL write amplification factor.',
-    formulaComfortTitle: 'Comfort / RT Advanced Files',
-    formulaComfortMath: 'Files = CEIL((Entries_Per_Day * Days) / Records_Per_Log)',
-    formulaComfortDesc: 'Per-file record caps depend on hardware: KTP400 (10k), Comfort TP/KP700-2200 (50k), and RT Advanced PC (500k).',
+    formulaFlashDesc: 'Daily writes are the logged bytes times 1.5 for SQLite. Endurance of the 2 GB card comes from its data sheet, for other media from the selected NAND class, so the lifespan is an estimate.',
+    formulaComfortTitle: 'Comfort / RT Advanced Logs',
+    formulaComfortMath: 'Days = MIN(Requested, Records_Per_Segment * Segments / Entries_Per_Day)',
+    formulaComfortDesc: 'Records per segment × segments must stay within the log limit: 10,000 (KTP400), 20,000 (7-12"), 50,000 (15-22"), 500,000 (RT Advanced).',
     formulaProTitle: 'MS SQL Segments (WinCC Pro / V7-V8)',
     formulaProMath: 'Fast (<= 60s): ~16 B | Slow (> 60s): 32-80 B | LDF = +25% MDF',
-    formulaProDesc: 'The 10 GB SQL Server Express ceiling applies per individual .mdf segment; keep attached segments <= 200.',
+    formulaProDesc: 'The SQL Server Express limit (10 GB up to 2022, 50 GB in 2025) is checked for every .mdf segment. An alarm takes up to 4,000 B. At most 200 attached segments are recommended.',
     formulaAlarmTitle: 'Alarm Load (ISA-18.2 / IEC 62682)',
     formulaAlarmMath: '<= 6/h acceptable | 6-12/h manageable | 12-30/h demanding | > 30/h overload',
     formulaAlarmDesc: 'Excessive alarm rates overload operators and increase storage wear; apply deadbands and on-delay filters.',

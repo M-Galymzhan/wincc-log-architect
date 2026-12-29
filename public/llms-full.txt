@@ -1,4 +1,4 @@
-# Siemens WinCC Log & Storage Architect v3.1.0 - Full Technical Reference
+# Siemens WinCC Log & Storage Architect v3.2.0 - Full Technical Reference
 
 Technical reference for engineers, search engines, and AI assistants evaluating Siemens SIMATIC WinCC archive sizing in TIA Portal V14-V21+ and SIMATIC WinCC V7.0-V8.0.
 
@@ -7,36 +7,36 @@ Technical reference for engineers, search engines, and AI assistants evaluating 
 ## 1. Siemens WinCC Unified (SQLite WAL & MS SQL Server)
 
 ### Hardware Models & System Limits
-- **Unified Basic Panels (MTP400-1200)**: No SD card slot (USB only), max 50 logging tags, SQLite WAL.
-- **Unified Comfort Panels (MTP700-2200)**: Slot X50 reserved for System Card; Slot X51 reserved for Data SD Card (NTFS/FAT32); USB ports X61-X64 support FAT32, NTFS, and exFAT. System caps: up to 5,000 logging tags, up to 50 logs, max 400 segments per log, minimum cyclic logging cycle 500 ms.
-- **WinCC Unified PC Runtime**: Supports both SQLite WAL (up to 5,000 tags, 50 logs) and Microsoft SQL Server (up to 30,000 logging tags, 200 logs). MS SQL mode checks each single-segment `.mdf` file against the 10 GB SQL Server Express limit and adds 25% `.ldf` transaction log overhead.
+- **Entry size**: about 80 B for 32-bit values (Bool, Int, DInt, Real, LReal), about 106 B for 64-bit values (LInt, LTime, DateTime), about 586 B for text values. One SQLite segment adds about 0.5 MB; an alarm takes about 300 B plus its text.
+- **Unified Basic Panels (MTP400-1200)**: no SD card slot (USB only), 50 logging tags, 10 logs, at most 50 MB per log and per segment.
+- **Unified Comfort Panels (MTP700-2200)**: Slot X50 is reserved for the system card, Slot X51 holds the data card, USB ports X61-X64 are available. 5,000 logging tags, 50 logs, shortest logging cycle 500 ms.
+- **WinCC Unified PC Runtime**: SQLite or Microsoft SQL Server, up to 1,000 logs and 30,000 values per second (V17). MS SQL mode checks each segment `.mdf` against the database limit of SQL Server Express (10 GB up to 2022, 50 GB in 2025) and adds 25% for `.ldf` files (estimate).
+- **Entries per log**: TIA Portal V17 and older allow 500,000 entries including all segments; V18 removed the limit.
+- **Segments in all logs together**: up to 1,000 recommended for SQLite; MS SQL has a limit of 5,000 with up to 3,000 recommended.
+- Siemens advises Microsoft SQL Server above 500 value changes per second.
 
-### SQLite 4 MB Segment Allocation & Flash Wear
-- Segment files allocate in discrete 4 MB steps (minimum 4 MB) and should keep at least 3 segments across the retention horizon for safe circular rotation.
-- Flash daily writes are computed from actual raw tag bytes written per day multiplied by 1.5x SQLite WAL write amplification (not the rounded 4 MB segment ceiling).
-- NAND P/E endurance profiles:
-  - Siemens SIMATIC SD (SLC): 60,000 P/E cycles
-  - Industrial pSLC: 20,000 P/E cycles
-  - Industrial MLC / SIMATIC USB 16 GB: 3,000 P/E cycles
-  - Consumer 3D TLC: 1,000 P/E cycles
-  - QLC: 300 P/E cycles
-  - Enterprise SSD: 1,500 P/E cycles
+### SQLite Segments & Flash Wear
+- Segment files are created in steps of 4 MB. At least 3 segments should cover the retention, otherwise most of the history is lost when a segment rolls over.
+- Daily writes are the logged bytes multiplied by 1.5 for SQLite (estimate).
+- Endurance: the SIMATIC SD Card 2 GB is rated for more than 100,000 cycles in its data sheet. Siemens publishes no figure for the 32 GB cards and the USB drive, so the lifespan follows the selected NAND class (SLC 60,000, pSLC 20,000, MLC 3,000, TLC 1,000, QLC 300 cycles) and is an estimate.
 
 ---
 
 ## 2. Siemens WinCC Comfort & RT Advanced (RDB / CSV)
 
-### Model-Specific Record Limits
-- **KTP400 Comfort**: max 10,000 data records per log file.
-- **TP/KP700-2200 Comfort Panels**: max 50,000 data records per log file.
-- **WinCC RT Advanced (PC)**: max 500,000 data records per log file.
+### Entries per Log, Including All Log Segments
+- **KTP400 / KP400 Comfort**: 10,000
+- **TP/KP700, TP/KP900, TP/KP1200 Comfort**: 20,000
+- **TP/KP1500, TP1900, TP2200 Comfort**: 50,000
+- **WinCC RT Advanced (PC)**: 500,000
+
+Data records per segment multiplied by the number of segments must not exceed the limit, so more segments do not extend the retention. Example: 10 tags logged every 10 s write 86,400 records a day; a TP1200 log holds them for about 5.5 hours. Longer retention needs a longer cycle or several logs.
 
 ### Storage & Segmentation Constraints
-- Maximum 400 total segments combined across all configured logs on Comfort Panels.
-- Windows CE 6.0 supports SDHC cards up to 32 GB formatted as FAT32 (4 GB maximum single-file size). SDXC cards above 32 GB are unsupported.
-- Minimum cyclic logging cycle on Comfort Panels is 1 second.
-- Circular single-file logs overwrite older entries once `recordsPerLog` is reached; actual retention days are calculated explicitly from daily entries.
-- Discrete alarm triggers on Comfort Panels require 16-bit `Word` / `Int` / `UInt` trigger tags (not standalone `Bool`).
+- 400 segments across all logs; 10 logs on KTP400, 50 on larger panels, 100 on RT Advanced.
+- Windows CE 6.0 supports SDHC cards up to 32 GB with FAT32 (4 GB maximum file size).
+- The shortest logging cycle is 1 second.
+- Discrete alarms on Comfort Panels are triggered by bits of `Word` / `Int` / `UInt` tags, not by `Bool`.
 
 ---
 
@@ -47,9 +47,10 @@ Technical reference for engineers, search engines, and AI assistants evaluating 
 - **TagLoggingSlow**: Cycle time > 60 seconds (> 1 minute), stored in standard SQL tables (~32-80 bytes/entry depending on data type).
 
 ### SQL Server Express & Segment Limits
-- SQL Server Express 10 GB cap is enforced per individual segment `.mdf` database file (not combined history across all segments). Adjusting the segment period (`day`, `week`, `month`) directly changes single-segment `.mdf` size and total attached segments.
-- Total simultaneously attached segments across `TagLoggingFast`, `TagLoggingSlow`, `AlarmLogging`, and `AuditTrail` should remain <= 200 per Siemens guidelines.
-- Transaction log `.ldf` overhead is sized at 25% of `.mdf` capacity.
+- The database limit of SQL Server Express (10 GB up to 2022, 50 GB in 2025) applies to every segment `.mdf`, not to the whole archive. The segment period (`day`, `week`, `month`) sets the size and the number of segments.
+- Siemens recommends at most 200 attached segments across all archives (SIOS 34473263).
+- One alarm takes up to 4,000 B.
+- Transaction log `.ldf` overhead is sized at 25% of `.mdf` capacity (estimate).
 
 ---
 
@@ -67,7 +68,9 @@ Technical reference for engineers, search engines, and AI assistants evaluating 
 The exporter generates `.xlsx` workbooks with three sheets:
 1. `Hmi Tags` (30 columns for WinCC Unified; 27 columns for WinCC Comfort / RT Advanced).
 2. `Substitute Value Usage` (TIA Portal compatibility sheet).
-3. `Logging Config` (engineering reference sheet containing target Data Log, Logging Mode, Cycle, Smoothing, and Limits).
+3. `Logging Config` (all logging parameters; on import it is merged with `Hmi Tags` by tag name).
+
+Cells of imported tags that differ from the TIA defaults (connection, PLC type, path, scaling, comments in the project language) are written back unchanged. Acquisition cycles are limited to the standard cycles of TIA Portal.
 
 Unified `Hmi Tags` 30 columns:
 `Name`, `Path`, `Connection`, `PLC tag`, `DataType`, `HMI DataType`, `Length`, `Access Method`, `Address`, `Start value`, `Persistency`, `Substitute value`, `ID tag`, `Comment [en-US]`, `Acquisition mode`, `Acquisition cycle`, `Limit Upper 2 Type`, `Limit Upper 2`, `Limit Lower 2 Type`, `Limit Lower 2`, `Linear scaling`, `End value PLC`, `Start value PLC`, `End value HMI`, `Start value HMI`, `Gmp relevant`, `Confirmation Type`, `RequiredFunctionRights`, `Mandatory Commenting`, `Scope`.
@@ -76,7 +79,7 @@ Unified `Hmi Tags` 30 columns:
 
 ## 6. Verified Siemens Storage MLFB Catalog
 
-- `6AV2181-8XP00-0AX0`: SIMATIC SD Card 2 GB (SLC NAND, Comfort Panels)
+- `6AV2181-8XP00-0AX0`: SIMATIC SD Card 2 GB (Comfort Panels)
 - `6AV6881-0AP40-0AA0`: SIMATIC SD Card 32 GB Indoor (Unified Comfort Slot X51)
 - `6AV6881-0AQ40-0AA0`: SIMATIC SD Card 32 GB Outdoor (Unified Comfort / Outdoor Slot X51)
 - `6ES7648-0DC60-0AA0`: SIMATIC IPC USB FlashDrive 16 GB (USB X61-X64 / IPC)
@@ -85,9 +88,11 @@ Unified `Hmi Tags` 30 columns:
 
 ## 7. Official Documentation References
 
-- **SIOS 109782859**: SIMATIC WinCC Unified System - Logging (`https://support.industry.siemens.com/cs/document/109782859/`)
-- **SIOS 109828368**: SIMATIC WinCC Unified V19 System Manual (`https://support.industry.siemens.com/cs/document/109828368/`)
-- **SIOS 109746939**: Logging Process Values and Alarms with WinCC (TIA Portal) (`https://support.industry.siemens.com/cs/document/109746939/`)
+- **SIOS 109782859**: WinCC Unified System - Logging, V17 (`https://support.industry.siemens.com/cs/ww/en/view/109782859`)
+- **SIOS 109768002**: switching from Comfort to Unified, V18 (`https://support.industry.siemens.com/cs/ww/en/view/109768002`)
+- **SIOS 109746939**: Logging Process Values and Alarms with WinCC (`https://support.industry.siemens.com/cs/ww/en/view/109746939`)
+- **SIOS 34473263**: number of segments connected to the SQL Server (`https://support.industry.siemens.com/cs/ww/en/view/34473263`)
+- **docs.tia.siemens.cloud**: performance features of Comfort, Unified Basic, and Unified Comfort Panels; WinCC Unified V21 readme
 - **ANSI/ISA-18.2 / IEC 62682**: Management of Alarm Systems for the Process Industries (`https://www.isa.org/standards-and-publications/isa-standards/isa-standards-committees/isa18`)
 
 ---

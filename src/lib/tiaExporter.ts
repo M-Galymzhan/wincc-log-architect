@@ -7,73 +7,34 @@ import {
   ComfortAlarmTag,
   ProfessionalAlarmTag,
   ActiveTab,
+  LoggingMode,
+  TagDataType,
+  TiaSourceAttributes,
 } from './types';
+import { safeFinite } from './calculator/common';
+import {
+  effectiveCycleSec,
+  isProFastTag,
+  masterBaseRate,
+  unifiedBaseRate,
+  comfortLoggingRate,
+} from './calculator/loggingRates';
+import {
+  NO_VALUE,
+  TIA_COMFORT_HMI_TAGS_HEADERS,
+  TIA_DEFAULT_CELLS,
+  TIA_HMI_TAGS_HEADERS,
+  TIA_SUBSTITUTE_VALUE_HEADERS,
+  isCommentColumn,
+  isTiaColumn,
+  parseCycle,
+  parseDataTypeString,
+  standardAcquisitionCycle,
+} from './tiaSchema';
 
-export const TIA_HMI_TAGS_HEADERS = [
-  'Name',
-  'Path',
-  'Connection',
-  'PLC tag',
-  'DataType',
-  'HMI DataType',
-  'Length',
-  'Access Method',
-  'Address',
-  'Start value',
-  'Persistency',
-  'Substitute value',
-  'ID tag',
-  'Comment [en-US]',
-  'Acquisition mode',
-  'Acquisition cycle',
-  'Limit Upper 2 Type',
-  'Limit Upper 2',
-  'Limit Lower 2 Type',
-  'Limit Lower 2',
-  'Linear scaling',
-  'End value PLC',
-  'Start value PLC',
-  'End value HMI',
-  'Start value HMI',
-  'Gmp relevant',
-  'Confirmation Type',
-  'RequiredFunctionRights',
-  'Mandatory Commenting',
-  'Scope',
-];
+export { TIA_COMFORT_HMI_TAGS_HEADERS, TIA_HMI_TAGS_HEADERS, TIA_SUBSTITUTE_VALUE_HEADERS };
 
-export const TIA_COMFORT_HMI_TAGS_HEADERS = [
-  'Name',
-  'Path',
-  'Connection',
-  'PLC tag',
-  'DataType',
-  'Length',
-  'Coding',
-  'Access Method',
-  'Address',
-  'Indirect addressing',
-  'Index tag',
-  'Start value',
-  'ID tag',
-  'Display name [en-US]',
-  'Comment [en-US]',
-  'Acquisition mode',
-  'Acquisition cycle',
-  'Limit Upper 2 Type',
-  'Limit Upper 2',
-  'Limit Lower 2 Type',
-  'Limit Lower 2',
-  'Linear scaling',
-  'End value PLC',
-  'Start value PLC',
-  'End value HMI',
-  'Start value HMI',
-  'Gmp relevant',
-];
-
-export const TIA_SUBSTITUTE_VALUE_HEADERS = ['HMI Tag name', 'Substitute Value Usage'];
-
+/** "Logging Config" sheet and CSV: every logging parameter, so a file can be imported back intact. */
 export const TIA_LOGGING_REF_HEADERS = [
   'Tag Name',
   'Process Tag',
@@ -81,12 +42,27 @@ export const TIA_LOGGING_REF_HEADERS = [
   'Logging Mode',
   'Logging Cycle (s)',
   'Cycle Factor',
+  'Data Type',
   'Smoothing Mode',
   'Smoothing Delta',
+  'Max Time (s)',
+  'Min Time (s)',
   'Limit Scope',
+  'High Limit',
+  'Low Limit',
+  'Use Tag Limits',
+  'Compression Mode',
+  'Compression Delay (s)',
+  'Source Log',
+  'Trigger Mode',
+  'Trigger Tag',
+  'Trigger Bit',
+  'Changes per Second',
   'Count',
   'Description',
 ];
+
+const MAX_TAG_NAME = 120;
 
 const CYRILLIC_MAP: Record<string, string> = {
   А: 'A', Б: 'B', В: 'V', Г: 'G', Д: 'D', Е: 'E', Ё: 'E', Ж: 'Zh', З: 'Z', И: 'I', Й: 'Y',
@@ -105,91 +81,37 @@ function transliterateAscii(input: string): string {
 }
 
 /**
- * Formats cycle duration in seconds into TIA Portal Unified cycle syntax (T250ms, T1s, T1min, T1h, T1d).
- */
-export function formatTiaCycle(cycleSec: number, platform: 'unified' | 'comfort' | 'professional' = 'unified'): string {
-  const safeSec = Number.isFinite(cycleSec) && cycleSec > 0 ? cycleSec : 1;
-
-  if (platform === 'comfort') {
-    if (safeSec <= 0.1) return '100 ms';
-    if (safeSec <= 0.25) return '250 ms';
-    if (safeSec <= 0.5) return '500 ms';
-    if (safeSec < 60) return `${Math.round(safeSec)} s`;
-    if (safeSec % 3600 === 0) return `${Math.round(safeSec / 3600)} h`;
-    if (safeSec % 60 === 0) return `${Math.round(safeSec / 60)} min`;
-    return `${Math.round(safeSec)} s`;
-  }
-
-  if (safeSec <= 0.1) return 'T100ms';
-  if (safeSec <= 0.25) return 'T250ms';
-  if (safeSec <= 0.5) return 'T500ms';
-  if (safeSec === 1) return 'T1s';
-  if (safeSec === 2) return 'T2s';
-  if (safeSec === 5) return 'T5s';
-  if (safeSec === 10) return 'T10s';
-  if (safeSec === 60) return 'T1min';
-  if (safeSec === 300) return 'T5min';
-  if (safeSec === 600) return 'T10min';
-  if (safeSec === 3600) return 'T1h';
-  if (safeSec === 86400) return 'T1d';
-
-  if (safeSec < 1) {
-    return `T${Math.round(safeSec * 1000)}ms`;
-  }
-  if (safeSec >= 86400 && safeSec % 86400 === 0) {
-    return `T${Math.round(safeSec / 86400)}d`;
-  }
-  if (safeSec >= 3600 && safeSec % 3600 === 0) {
-    return `T${Math.round(safeSec / 3600)}h`;
-  }
-  if (safeSec >= 60 && safeSec % 60 === 0) {
-    return `T${Math.round(safeSec / 60)}min`;
-  }
-  // Avoid invalid decimal TIA cycles like T1.5s -> express in ms when fractional
-  if (!Number.isInteger(safeSec)) {
-    return `T${Math.round(safeSec * 1000)}ms`;
-  }
-  return `T${safeSec}s`;
-}
-
-/**
- * Sanitizes tag names to strict Siemens ASCII-only rules (A-Z, a-z, 0-9, _).
- * Transliterates Cyrillic instead of keeping non-ASCII characters.
+ * Sanitizes tag names to ASCII letters, digits and underscores.
+ * Cyrillic is transliterated instead of being dropped.
  */
 export function sanitizeName(name: string): string {
   if (!name) return 'Tag';
-  const ascii = transliterateAscii(name);
-  let cleaned = ascii.replace(/[^a-zA-Z0-9_]/g, '_');
-  cleaned = cleaned.replace(/_+/g, '_');
-  cleaned = cleaned.replace(/^_+|_+$/g, '');
-  if (/^[0-9]/.test(cleaned)) {
-    cleaned = `Tag_${cleaned}`;
-  }
-  if (!cleaned) return 'Tag';
-  return cleaned.substring(0, 60);
+  let cleaned = transliterateAscii(name)
+    .replace(/[^a-zA-Z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (/^[0-9]/.test(cleaned)) cleaned = `Tag_${cleaned}`;
+  return cleaned.substring(0, MAX_TAG_NAME) || 'Tag';
 }
 
-function makeUniqueName(base: string, used: Set<string>): string {
-  if (!used.has(base)) {
-    used.add(base);
-    return base;
+/** TIA Portal compares names without regard to case. The suffix always survives truncation. */
+export function makeUniqueName(base: string, used: Set<string>): string {
+  let candidate = base.substring(0, MAX_TAG_NAME);
+  for (let suffix = 2; used.has(candidate.toLowerCase()); suffix++) {
+    const tail = `_${suffix}`;
+    candidate = `${base.substring(0, MAX_TAG_NAME - tail.length)}${tail}`;
   }
-  let suffix = 2;
-  while (used.has(`${base}_${suffix}`)) {
-    suffix++;
-  }
-  const unique = `${base.substring(0, 55)}_${suffix}`;
-  used.add(unique);
-  return unique;
+  used.add(candidate.toLowerCase());
+  return candidate;
 }
 
 /**
  * Escapes a single CSV cell per RFC 4180 and neutralizes spreadsheet formula injection (=, +, -, @).
+ * Plain numbers, negative ones included, are left as they are.
  */
 export function escapeCsvCell(val: unknown): string {
   let str = val === null || val === undefined ? '' : String(val);
-  // Neutralize formula injection when opened in Excel
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^[=+\-@\t\r]/.test(str) && !/^-?\d+(?:[.,]\d+)?(?:e[+-]?\d+)?$/i.test(str)) {
     str = `'${str}`;
   }
   if (/[;"\r\n,]/.test(str)) {
@@ -199,6 +121,7 @@ export function escapeCsvCell(val: unknown): string {
 }
 
 export interface TiaXlsxExportOptions {
+  /** Used for tags that have no connection of their own. */
   connectionName?: string;
   path?: string;
   expandCount?: boolean;
@@ -206,515 +129,401 @@ export interface TiaXlsxExportOptions {
   gmpRelevant?: boolean;
 }
 
-interface UnifiedRowParams {
+type Cell = string | number;
+type AnyTag = UnifiedTag | ComfortTag | ProfessionalTag | MasterLoggingTag;
+
+/** One tag of any platform in the form both exports work with. */
+interface ExportTag {
   name: string;
-  plcTag?: string;
-  dataType: string;
-  acqMode: 'Cyclic in operation' | 'Cyclic continuous' | 'On demand';
-  acqCycle: string;
+  keepName: boolean;
+  description: string;
+  processTag: string;
+  dataType: TagDataType;
+  count: number;
+  mode: LoggingMode;
+  cycleSec: number;
+  cycleFactor: number;
+  targetLog: string;
+  changeRate?: number;
+  logging: Partial<MasterLoggingTag>;
+  /** Unified and master tags carry their limits, the other platforms only pass them through. */
+  ownsLimits?: boolean;
+  tia?: TiaSourceAttributes;
+}
+
+const LOGGING_KEYS = [
+  'triggerMode',
+  'triggerTag',
+  'triggerBit',
+  'limitScope',
+  'highLimit',
+  'lowLimit',
+  'useTagLimits',
+  'smoothingMode',
+  'smoothingDelta',
+  'maxTimeSec',
+  'minTimeSec',
+  'compressionMode',
+  'compressionDelaySec',
+  'sourceLog',
+] as const;
+
+const FALLBACK_NAMES: Record<ActiveTab, string> = {
+  unified: 'Unified_Tag',
+  comfort: 'Comfort_Tag',
+  professional: 'SCADA_Tag',
+  master_tags: 'Master_Tag',
+};
+
+function toExportTag(
+  tab: ActiveTab,
+  tag: AnyTag,
+  index: number,
+  logName: string,
+  logNames: Map<string, string>
+): ExportTag {
+  const original = typeof tag.tia?.Name === 'string' ? tag.tia.Name : undefined;
+  const keepName = Boolean(original) && original === tag.name;
+  const base = {
+    name: keepName
+      ? original!
+      : sanitizeName(tag.name || tag.description || `${FALLBACK_NAMES[tab]}_${index + 1}`),
+    keepName,
+    description: tag.description && tag.description !== tag.name ? tag.description : '',
+    processTag: tag.processTag || '',
+    dataType: tag.dataType || 'Real',
+    count: Math.max(1, Math.floor(safeFinite(tag.count, 1))),
+    tia: tag.tia,
+  };
+  const logOf = (id: string | undefined) => (id && logNames.get(id)) || logName;
+
+  if (tab === 'comfort') {
+    const ct = tag as ComfortTag;
+    return {
+      ...base,
+      mode: ct.mode,
+      cycleSec: Math.max(1, safeFinite(ct.cycleSec, 1)),
+      cycleFactor: 1,
+      targetLog: logOf(ct.dataLogId),
+      changeRate: ct.mode === 'cyclic' ? undefined : comfortLoggingRate(ct),
+      logging: {},
+    };
+  }
+  if (tab === 'professional') {
+    const pt = tag as ProfessionalTag;
+    return {
+      ...base,
+      mode: 'cyclic',
+      cycleSec: effectiveCycleSec(pt.cycleSec),
+      cycleFactor: 1,
+      targetLog: isProFastTag(pt) ? 'TagLoggingFast' : 'TagLoggingSlow',
+      logging: {},
+    };
+  }
+
+  const isMaster = tab === 'master_tags';
+  const full = tag as UnifiedTag & MasterLoggingTag;
+  const mode = isMaster ? full.loggingMode : full.mode;
+  const logging: Partial<MasterLoggingTag> = {};
+  LOGGING_KEYS.forEach((key) => {
+    if (full[key] !== undefined) (logging as Record<string, unknown>)[key] = full[key];
+  });
+  return {
+    ...base,
+    mode,
+    cycleSec: safeFinite(full.cycleSec, 1),
+    cycleFactor: Math.max(1, safeFinite(full.cycleFactor, 1)),
+    targetLog: isMaster ? full.targetLogName || logName : logOf(full.dataLogId),
+    changeRate: mode === 'cyclic' ? undefined : isMaster ? masterBaseRate(full) : unifiedBaseRate(full),
+    logging,
+    ownsLimits: true,
+  };
+}
+
+function loggingRow(tag: ExportTag, name: string, count: number): Cell[] {
+  const { logging } = tag;
+  return [
+    name,
+    tag.processTag,
+    tag.targetLog,
+    tag.mode,
+    tag.cycleSec,
+    tag.cycleFactor,
+    tag.dataType,
+    logging.smoothingMode ?? 'no_smoothing',
+    logging.smoothingDelta ?? '',
+    logging.maxTimeSec ?? '',
+    logging.minTimeSec ?? '',
+    logging.limitScope ?? 'no_limits',
+    logging.highLimit ?? '',
+    logging.lowLimit ?? '',
+    logging.useTagLimits === undefined ? '' : logging.useTagLimits ? 'True' : 'False',
+    logging.compressionMode ?? 'no_compression',
+    logging.compressionDelaySec ?? '',
+    logging.sourceLog ?? '',
+    logging.triggerMode ?? '',
+    logging.triggerTag ?? '',
+    logging.triggerBit ?? '',
+    tag.changeRate === undefined ? '' : Number(tag.changeRate.toPrecision(6)),
+    count,
+    tag.description,
+  ];
+}
+
+/** The PLC type is kept while the tag still belongs to the same size class. */
+function plcDataType(tag: ExportTag, column: 'DataType' | 'HMI DataType'): string {
+  const original = tag.tia?.[column] ?? tag.tia?.DataType;
+  return typeof original === 'string' && parseDataTypeString(original) === tag.dataType
+    ? original
+    : tag.dataType;
+}
+
+function acquisitionCells(tag: ExportTag, platform: 'unified' | 'comfort' | 'professional') {
+  const effective = effectiveCycleSec(tag.cycleSec || 1, tag.cycleFactor);
+  // A change can only be noticed when the value is read often enough
+  const slowest = tag.mode === 'cyclic' ? effective : Math.min(1, effective);
+  const mode = tag.tia?.['Acquisition mode'];
+  const cycle = tag.tia?.['Acquisition cycle'];
+  const originalSec = parseCycle(cycle);
+  return {
+    mode: mode ?? (tag.mode === 'ondemand' ? 'On demand' : 'Cyclic continuous'),
+    cycle:
+      cycle !== undefined && originalSec !== null && (originalSec <= slowest || tag.mode === 'ondemand')
+        ? cycle
+        : standardAcquisitionCycle(slowest, platform),
+  };
+}
+
+function hmiTagRow(params: {
+  headers: string[];
+  tag: ExportTag;
+  name: string;
   comment: string;
-  highLimit?: number;
-  lowLimit?: number;
+  platform: 'unified' | 'comfort' | 'professional';
   options?: TiaXlsxExportOptions;
+}): Cell[] {
+  const { headers, tag, name, comment, platform, options } = params;
+  const tia = tag.tia ?? {};
+  const cells: Record<string, Cell> = { ...TIA_DEFAULT_CELLS };
+  if (options?.connectionName) cells.Connection = options.connectionName;
+  if (options?.path) cells.Path = options.path;
+  if (options?.accessMethod) cells['Access Method'] = options.accessMethod;
+  if (options?.gmpRelevant) cells['Gmp relevant'] = 'True';
+  Object.assign(cells, tia);
+
+  const acquisition = acquisitionCells(tag, platform);
+  const dataType = plcDataType(tag, 'DataType');
+  cells.Name = name;
+  cells['PLC tag'] = tag.processTag || NO_VALUE;
+  cells.DataType = dataType;
+  cells['HMI DataType'] = plcDataType(tag, 'HMI DataType');
+  cells.Length = tia.Length !== undefined && tia.DataType === dataType
+    ? tia.Length
+    : tag.dataType === 'String'
+      ? 254
+      : 1;
+  cells['Acquisition mode'] = acquisition.mode;
+  cells['Acquisition cycle'] = acquisition.cycle;
+
+  (['Upper', 'Lower'] as const).forEach((side) => {
+    const value = side === 'Upper' ? tag.logging.highLimit : tag.logging.lowLimit;
+    const typeColumn = `Limit ${side} 2 Type`;
+    const valueColumn = `Limit ${side} 2`;
+    if (typeof value === 'number') {
+      cells[typeColumn] = 'Constant';
+      cells[valueColumn] = value;
+    } else if (tag.ownsLimits && String(cells[typeColumn]).toLowerCase() === 'constant') {
+      // The limit was removed in the calculator
+      cells[typeColumn] = TIA_DEFAULT_CELLS[typeColumn];
+      cells[valueColumn] = TIA_DEFAULT_CELLS[valueColumn];
+    }
+  });
+
+  // The comment goes to the language column it was read from
+  const ownColumn = headers.find((header) => isCommentColumn(header) && tia[header] !== undefined);
+  const commentColumn = ownColumn ?? headers.find(isCommentColumn);
+  if (commentColumn) cells[commentColumn] = comment || NO_VALUE;
+  if (cells['Display name [en-US]'] === undefined) cells['Display name [en-US]'] = name;
+
+  return headers.map((header) => cells[header] ?? NO_VALUE);
 }
 
-function createUnifiedTagRow(p: UnifiedRowParams): (string | number)[] {
-  const path = p.options?.path || '<No Value>';
-  const connection = p.options?.connectionName || '<No Value>';
-  const plcTag = p.plcTag || '<No Value>';
-  const length = p.dataType === 'String' || p.dataType === 'WString' ? 254 : 1;
-  const accessMethod = p.options?.accessMethod || 'Symbolic access';
-  const hasHigh = typeof p.highLimit === 'number' && Number.isFinite(p.highLimit);
-  const hasLow = typeof p.lowLimit === 'number' && Number.isFinite(p.lowLimit);
-
-  return [
-    p.name,
-    path,
-    connection,
-    plcTag,
-    p.dataType,
-    p.dataType,
-    length,
-    accessMethod,
-    '<No Value>',
-    '<No Value>',
-    'False',
-    '<No Value>',
-    0,
-    p.comment || '<No Value>',
-    p.acqMode,
-    p.acqCycle,
-    hasHigh ? 'Constant' : 'None',
-    hasHigh ? p.highLimit! : '<No Value>',
-    hasLow ? 'Constant' : 'None',
-    hasLow ? p.lowLimit! : '<No Value>',
-    'False',
-    10,
-    0,
-    100,
-    0,
-    p.options?.gmpRelevant ? 'True' : 'False',
-    'None',
-    '<No Value>',
-    'False',
-    'System-wide',
-  ];
+/** Adds comment and display name columns of other languages met in imported tags. */
+function buildHeaders(base: string[], tags: ExportTag[]): string[] {
+  const extra = new Set<string>();
+  tags.forEach((tag) =>
+    Object.keys(tag.tia ?? {}).forEach((key) => {
+      if (key.includes('[') && !base.includes(key) && isTiaColumn(key)) extra.add(key);
+    })
+  );
+  return [...base, ...extra];
 }
 
-function createComfortTagRow(p: UnifiedRowParams): (string | number)[] {
-  const path = p.options?.path || '<No Value>';
-  const connection = p.options?.connectionName || '<No Value>';
-  const plcTag = p.plcTag || '<No Value>';
-  const length = p.dataType === 'String' || p.dataType === 'WString' ? 254 : 1;
-  const accessMethod = p.options?.accessMethod || 'Symbolic access';
-  const hasHigh = typeof p.highLimit === 'number' && Number.isFinite(p.highLimit);
-  const hasLow = typeof p.lowLimit === 'number' && Number.isFinite(p.lowLimit);
-
-  return [
-    p.name,
-    path,
-    connection,
-    plcTag,
-    p.dataType,
-    length,
-    'Binary',
-    accessMethod,
-    '<No Value>',
-    'False',
-    '<No Value>',
-    '<No Value>',
-    0,
-    p.name,
-    p.comment || '<No Value>',
-    p.acqMode,
-    p.acqCycle,
-    hasHigh ? 'Constant' : 'None',
-    hasHigh ? p.highLimit! : '<No Value>',
-    hasLow ? 'Constant' : 'None',
-    hasLow ? p.lowLimit! : '<No Value>',
-    'False',
-    10,
-    0,
-    100,
-    0,
-    p.options?.gmpRelevant ? 'True' : 'False',
-  ];
+async function writeWorkbook(sheets: [string, Cell[][]][], title: string): Promise<Uint8Array> {
+  const XLSX = await import('xlsx');
+  const wb = XLSX.utils.book_new();
+  wb.Props = {
+    Title: title,
+    Subject: 'HMI tags export for TIA Portal',
+    Author: 'Siemens WinCC Log & Storage Architect',
+    Comments: 'Generated via https://wincc-log-architect.vercel.app',
+  };
+  sheets.forEach(([name, rows]) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), name));
+  return new Uint8Array(XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
 }
 
 /**
- * Lazily loads SheetJS (`xlsx`) and generates a platform-accurate TIA Portal workbook.
- * Includes:
- * - Sheet 1: 'Hmi Tags' (30-col Unified/Pro schema or 27-col Comfort schema, valid Acquisition mode)
- * - Sheet 2: 'Substitute Value Usage'
- * - Sheet 3: 'Logging Config' (full logging parameters for lossless reference & re-import)
+ * Generates a TIA Portal workbook:
+ * - "Hmi Tags": the layout TIA Portal itself exports, with the original engineering data of imported tags;
+ * - "Substitute Value Usage": empty sheet TIA Portal expects;
+ * - "Logging Config": all logging parameters for reference and for importing the file back.
  */
 export async function generateTiaPortalXlsx(
   tab: ActiveTab,
-  tags: (UnifiedTag | ComfortTag | ProfessionalTag | MasterLoggingTag)[],
+  tags: AnyTag[],
   logName: string = 'ProcessDataLog',
   dataLogs?: { id: string; name: string }[],
   options?: TiaXlsxExportOptions
 ): Promise<Uint8Array> {
-  const XLSX = await import('xlsx');
-  const dataLogMap = new Map((dataLogs || []).map((dl) => [dl.id, dl.name]));
-  const isComfort = tab === 'comfort';
-  const rows: (string | number)[][] = [
-    isComfort ? TIA_COMFORT_HMI_TAGS_HEADERS : TIA_HMI_TAGS_HEADERS,
-  ];
-  const loggingRefRows: (string | number)[][] = [TIA_LOGGING_REF_HEADERS];
-  const usedNames = new Set<string>();
-
-  const pushTag = (
-    rawBaseName: string,
-    count: number,
-    plcTag: string | undefined,
-    dataType: string,
-    acqMode: UnifiedRowParams['acqMode'],
-    acqCycle: string,
-    commentBase: string,
-    highLimit: number | undefined,
-    lowLimit: number | undefined,
-    refMeta: {
-      targetLog: string;
-      loggingMode: string;
-      cycleSec: number;
-      cycleFactor: number;
-      smoothingMode: string;
-      smoothingDelta: string | number;
-      limitScope: string;
-      description: string;
-    }
-  ) => {
-    const safeCount = Math.max(1, Math.floor(Number.isFinite(count) ? count : 1));
-    const buildRow = isComfort ? createComfortTagRow : createUnifiedTagRow;
-
-    if (options?.expandCount && safeCount > 1) {
-      for (let i = 1; i <= safeCount; i++) {
-        const tagName = makeUniqueName(`${rawBaseName}_${i}`, usedNames);
-        const comment = `${commentBase} [Instance ${i}/${safeCount}]`;
-        rows.push(
-          buildRow({ name: tagName, plcTag, dataType, acqMode, acqCycle, comment, highLimit, lowLimit, options })
-        );
-        loggingRefRows.push([
-          tagName,
-          plcTag || '',
-          refMeta.targetLog,
-          refMeta.loggingMode,
-          refMeta.cycleSec,
-          refMeta.cycleFactor,
-          refMeta.smoothingMode,
-          refMeta.smoothingDelta,
-          refMeta.limitScope,
-          1,
-          refMeta.description,
-        ]);
-      }
-    } else {
-      const tagName = makeUniqueName(rawBaseName, usedNames);
-      const comment = `Count: ${safeCount}x, ${commentBase}`;
-      rows.push(
-        buildRow({ name: tagName, plcTag, dataType, acqMode, acqCycle, comment, highLimit, lowLimit, options })
-      );
-      loggingRefRows.push([
-        tagName,
-        plcTag || '',
-        refMeta.targetLog,
-        refMeta.loggingMode,
-        refMeta.cycleSec,
-        refMeta.cycleFactor,
-        refMeta.smoothingMode,
-        refMeta.smoothingDelta,
-        refMeta.limitScope,
-        safeCount,
-        refMeta.description,
-      ]);
-    }
-  };
-
-  if (tab === 'unified') {
-    (tags as UnifiedTag[]).forEach((tag, idx) => {
-      const baseName = sanitizeName(tag.name || tag.description || `Unified_Tag_${idx + 1}`);
-      const targetLog = (tag.dataLogId && dataLogMap.get(tag.dataLogId)) || logName;
-      const acqMode: UnifiedRowParams['acqMode'] =
-        tag.mode === 'ondemand' ? 'On demand' : 'Cyclic continuous';
-      const effectiveCycle = tag.mode === 'ondemand' ? 1 : Math.max(0.5, (tag.cycleSec || 1) * (tag.cycleFactor || 1));
-      const acqCycle = tag.mode === 'ondemand' ? 'T1s' : formatTiaCycle(effectiveCycle, 'unified');
-      const dataType = tag.dataType || 'Real';
-
-      pushTag(
-        baseName,
-        tag.count,
-        tag.processTag,
-        dataType,
-        acqMode,
-        acqCycle,
-        `Log: ${targetLog}, Mode: ${tag.mode}, Rate: ${tag.entriesPerSec} rec/s`,
-        tag.highLimit,
-        tag.lowLimit,
-        {
-          targetLog,
-          loggingMode: tag.mode,
-          cycleSec: tag.cycleSec || 0,
-          cycleFactor: tag.cycleFactor || 1,
-          smoothingMode: tag.smoothingMode || 'no_smoothing',
-          smoothingDelta: tag.smoothingDelta ?? '',
-          limitScope: tag.limitScope || 'no_limits',
-          description: tag.description || baseName,
-        }
-      );
-    });
-  } else if (tab === 'comfort') {
-    (tags as ComfortTag[]).forEach((tag, idx) => {
-      const baseName = sanitizeName(tag.name || tag.description || `Comfort_Tag_${idx + 1}`);
-      const targetLog = (tag.dataLogId && dataLogMap.get(tag.dataLogId)) || logName;
-      const acqMode: UnifiedRowParams['acqMode'] = 'Cyclic continuous';
-      const acqCycle = formatTiaCycle(Math.max(1, tag.cycleSec || 1), 'comfort');
-      const dataType = tag.dataType || 'Real';
-
-      pushTag(
-        baseName,
-        tag.count,
-        tag.processTag,
-        dataType,
-        acqMode,
-        acqCycle,
-        `Log: ${targetLog}, Mode: ${tag.mode}, Comfort Historical Data`,
-        undefined,
-        undefined,
-        {
-          targetLog,
-          loggingMode: tag.mode,
-          cycleSec: tag.cycleSec || 1,
-          cycleFactor: 1,
-          smoothingMode: 'no_smoothing',
-          smoothingDelta: '',
-          limitScope: 'no_limits',
-          description: tag.description || baseName,
-        }
-      );
-    });
-  } else if (tab === 'master_tags') {
-    (tags as MasterLoggingTag[]).forEach((tag, idx) => {
-      const baseName = sanitizeName(tag.name || tag.description || `Master_Tag_${idx + 1}`);
-      const targetLog = tag.targetLogName || logName;
-      const acqMode: UnifiedRowParams['acqMode'] =
-        tag.loggingMode === 'ondemand' ? 'On demand' : 'Cyclic continuous';
-      const effectiveCycle =
-        tag.loggingMode === 'ondemand' ? 1 : Math.max(0.5, (tag.cycleSec || 1) * (tag.cycleFactor || 1));
-      const acqCycle = formatTiaCycle(effectiveCycle, 'unified');
-      const dataType = tag.dataType || 'Real';
-
-      pushTag(
-        baseName,
-        tag.count,
-        tag.processTag,
-        dataType,
-        acqMode,
-        acqCycle,
-        `Log: ${targetLog}, Mode: ${tag.loggingMode}, Smoothing: ${tag.smoothingMode || 'no_smoothing'}`,
-        tag.highLimit,
-        tag.lowLimit,
-        {
-          targetLog,
-          loggingMode: tag.loggingMode,
-          cycleSec: tag.cycleSec || 0,
-          cycleFactor: tag.cycleFactor || 1,
-          smoothingMode: tag.smoothingMode || 'no_smoothing',
-          smoothingDelta: tag.smoothingDelta ?? '',
-          limitScope: tag.limitScope || 'no_limits',
-          description: tag.description || baseName,
-        }
-      );
-    });
-  } else {
-    (tags as ProfessionalTag[]).forEach((tag, idx) => {
-      const baseName = sanitizeName(tag.name || tag.description || `SCADA_Tag_${idx + 1}`);
-      const archiveType = (tag.archiveType || (tag.cycleSec <= 60 ? 'fast' : 'slow')).toUpperCase();
-      const archiveName = archiveType === 'FAST' ? 'TagLoggingFast' : 'TagLoggingSlow';
-      const acqCycle = formatTiaCycle(tag.cycleSec || 1, 'professional');
-      const dataType = tag.dataType || 'Real';
-
-      pushTag(
-        baseName,
-        tag.count,
-        tag.processTag,
-        dataType,
-        'Cyclic continuous',
-        acqCycle,
-        `Archive: ${archiveName}, WinCC Pro / V7-V8 MS SQL`,
-        undefined,
-        undefined,
-        {
-          targetLog: archiveName,
-          loggingMode: 'cyclic',
-          cycleSec: tag.cycleSec || 1,
-          cycleFactor: 1,
-          smoothingMode: 'no_smoothing',
-          smoothingDelta: '',
-          limitScope: 'no_limits',
-          description: tag.description || baseName,
-        }
-      );
-    });
-  }
-
-  const wb = XLSX.utils.book_new();
-  wb.Props = {
-    Title: `Siemens TIA Portal Hmi Tags (${tab})`,
-    Subject: 'Hmi Tags Export for TIA Portal V14-V21+',
-    Author: 'Siemens WinCC Log & Storage Architect',
-    Comments: 'Generated via https://wincc-log-architect.vercel.app',
-  };
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Hmi Tags');
-  XLSX.utils.book_append_sheet(
-    wb,
-    XLSX.utils.aoa_to_sheet([TIA_SUBSTITUTE_VALUE_HEADERS]),
-    'Substitute Value Usage'
+  const logNames = new Map((dataLogs || []).map((dl) => [dl.id, dl.name]));
+  const items = tags.map((tag, index) => toExportTag(tab, tag, index, logName, logNames));
+  const platform = tab === 'comfort' ? 'comfort' : tab === 'professional' ? 'professional' : 'unified';
+  const headers = buildHeaders(
+    tab === 'comfort' ? TIA_COMFORT_HMI_TAGS_HEADERS : TIA_HMI_TAGS_HEADERS,
+    items
   );
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(loggingRefRows), 'Logging Config');
-
-  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  return new Uint8Array(wbout);
-}
-
-/**
- * Generates an XLSX workbook for TIA Portal alarm trigger tags.
- * On Comfort Panels, discrete alarm triggers require Word/Int/UInt (not Bool).
- */
-export async function generateTiaPortalAlarmXlsx(
-  alarmTags: (UnifiedAlarmTag | ComfortAlarmTag | ProfessionalAlarmTag)[],
-  alarmLogs?: { id: string; name: string }[],
-  options?: TiaXlsxExportOptions & { platform?: 'unified' | 'comfort' | 'professional' }
-): Promise<Uint8Array> {
-  const XLSX = await import('xlsx');
-  const alarmLogMap = new Map((alarmLogs || []).map((al) => [al.id, al.name]));
-  const isComfort = options?.platform === 'comfort';
-  const rows: (string | number)[][] = [
-    isComfort ? TIA_COMFORT_HMI_TAGS_HEADERS : TIA_HMI_TAGS_HEADERS,
-  ];
+  const rows: Cell[][] = [headers];
+  const loggingRows: Cell[][] = [TIA_LOGGING_REF_HEADERS];
   const usedNames = new Set<string>();
-  const buildRow = isComfort ? createComfortTagRow : createUnifiedTagRow;
 
-  alarmTags.forEach((at, idx) => {
-    const baseName = sanitizeName(at.name || `Alarm_${idx + 1}`);
-    const targetLog = (at.alarmLogId && alarmLogMap.get(at.alarmLogId)) || 'Alarms_log';
-    const count = Math.max(1, Math.floor(at.count || 1));
-    const totalEv = Math.round((at.eventsPerDay || 0) * count);
-    // Comfort discrete alarms must use Word trigger tags (16 bits per Word), not Bool
-    const defaultDigitalType = isComfort ? 'Word' : 'Bool';
-    const dataType = at.triggerType === 'analog' ? 'Real' : defaultDigitalType;
-    const acqCycle = isComfort ? '500 ms' : 'T250ms';
-    const alarmClass = at.alarmClass || 'Alarm';
-
-    if (options?.expandCount && count > 1) {
-      for (let i = 1; i <= count; i++) {
-        const tagName = makeUniqueName(`${baseName}_${i}`, usedNames);
-        const comment = `Class: ${alarmClass}, TargetLog: ${targetLog} [Instance ${i}/${count}]`;
-        rows.push(
-          buildRow({
-            name: tagName,
-            dataType,
-            acqMode: 'Cyclic continuous',
-            acqCycle,
-            comment,
-            options,
-          })
-        );
+  items.forEach((tag) => {
+    const add = (wantedName: string, comment: string, count: number) => {
+      const name = makeUniqueName(wantedName, usedNames);
+      rows.push(hmiTagRow({ headers, tag, name, comment, platform, options }));
+      loggingRows.push(loggingRow(tag, name, count));
+    };
+    if (options?.expandCount && tag.count > 1) {
+      for (let i = 1; i <= tag.count; i++) {
+        add(`${tag.name}_${i}`, `${tag.description} [${i}/${tag.count}]`.trim(), 1);
       }
     } else {
-      const tagName = makeUniqueName(baseName, usedNames);
-      const comment = `Class: ${alarmClass}, TargetLog: ${targetLog}, Events: ${at.eventsPerDay}/day, Count: ${count}x, Total: ${totalEv} ev/day`;
-      rows.push(
-        buildRow({
-          name: tagName,
-          dataType,
-          acqMode: 'Cyclic continuous',
-          acqCycle,
-          comment,
-          options,
-        })
-      );
+      add(tag.name, tag.count > 1 ? `${tag.description} [x${tag.count}]`.trim() : tag.description, tag.count);
     }
   });
 
-  const wb = XLSX.utils.book_new();
-  wb.Props = {
-    Title: 'Siemens TIA Portal Alarm Trigger Tags',
-    Subject: 'Alarm Tags Export for TIA Portal V14-V21+',
-    Author: 'Siemens WinCC Log & Storage Architect',
-    Comments: 'Generated via https://wincc-log-architect.vercel.app',
-  };
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Hmi Tags');
-  XLSX.utils.book_append_sheet(
-    wb,
-    XLSX.utils.aoa_to_sheet([TIA_SUBSTITUTE_VALUE_HEADERS]),
-    'Substitute Value Usage'
+  return writeWorkbook(
+    [
+      ['Hmi Tags', rows],
+      ['Substitute Value Usage', [TIA_SUBSTITUTE_VALUE_HEADERS]],
+      ['Logging Config', loggingRows],
+    ],
+    `Siemens TIA Portal Hmi Tags (${tab})`
   );
-
-  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  return new Uint8Array(wbout);
 }
 
+type AnyAlarmTag = UnifiedAlarmTag | ComfortAlarmTag | ProfessionalAlarmTag;
+
 /**
- * Exports tags to RFC 4180 escaped, formula-safe semicolon-delimited UTF-8 BOM CSV.
+ * Generates an XLSX workbook with trigger tags for alarms.
+ * On Comfort Panels discrete alarms are triggered by bits of Word / Int tags, not by Bool.
  */
+export async function generateTiaPortalAlarmXlsx(
+  alarmTags: AnyAlarmTag[],
+  alarmLogs?: { id: string; name: string }[],
+  options?: TiaXlsxExportOptions & { platform?: 'unified' | 'comfort' | 'professional' }
+): Promise<Uint8Array> {
+  const logNames = new Map((alarmLogs || []).map((al) => [al.id, al.name]));
+  const platform = options?.platform ?? 'unified';
+  const isComfort = platform === 'comfort';
+  const headers = isComfort ? TIA_COMFORT_HMI_TAGS_HEADERS : TIA_HMI_TAGS_HEADERS;
+  const rows: Cell[][] = [headers];
+  const usedNames = new Set<string>();
+
+  alarmTags.forEach((alarm, index) => {
+    const count = Math.max(1, Math.floor(safeFinite(alarm.count, 1)));
+    const targetLog = (alarm.alarmLogId && logNames.get(alarm.alarmLogId)) || 'Alarms_log';
+    const baseComment = `Class: ${alarm.alarmClass || 'Alarm'}, TargetLog: ${targetLog}`;
+    const digitalType: TagDataType = isComfort ? 'Int' : 'Bool';
+    const tag: ExportTag = {
+      name: sanitizeName(alarm.name || `Alarm_${index + 1}`),
+      keepName: false,
+      description: '',
+      processTag: '',
+      dataType: alarm.triggerType === 'analog' ? 'Real' : digitalType,
+      count,
+      mode: 'cyclic',
+      cycleSec: isComfort ? 0.5 : 0.25,
+      cycleFactor: 1,
+      targetLog,
+      logging: {},
+      tia: isComfort && alarm.triggerType !== 'analog' ? { DataType: 'Word' } : undefined,
+    };
+    const add = (wantedName: string, comment: string) =>
+      rows.push(
+        hmiTagRow({ headers, tag, name: makeUniqueName(wantedName, usedNames), comment, platform, options })
+      );
+
+    if (options?.expandCount && count > 1) {
+      for (let i = 1; i <= count; i++) add(`${tag.name}_${i}`, `${baseComment} [${i}/${count}]`);
+    } else {
+      const total = Math.round(safeFinite(alarm.eventsPerDay, 0) * count);
+      add(tag.name, `${baseComment}, Events: ${alarm.eventsPerDay}/day, Count: ${count}x, Total: ${total} ev/day`);
+    }
+  });
+
+  return writeWorkbook(
+    [
+      ['Hmi Tags', rows],
+      ['Substitute Value Usage', [TIA_SUBSTITUTE_VALUE_HEADERS]],
+    ],
+    'Siemens TIA Portal alarm trigger tags'
+  );
+}
+
+function toCsv(rows: unknown[][]): string {
+  return '\uFEFF' + rows.map((cells) => cells.map(escapeCsvCell).join(';')).join('\r\n');
+}
+
+/** Exports the logging table as semicolon-delimited UTF-8 CSV with BOM; the importer reads it back. */
 export function generateTiaPortalCsv(
   tab: ActiveTab,
-  tags: (UnifiedTag | ComfortTag | ProfessionalTag | MasterLoggingTag)[],
+  tags: AnyTag[],
   logName: string = 'ProcessDataLog',
   dataLogs?: { id: string; name: string }[]
 ): string {
-  const BOM = '\uFEFF';
-  const dataLogMap = new Map((dataLogs || []).map((dl) => [dl.id, dl.name]));
+  const logNames = new Map((dataLogs || []).map((dl) => [dl.id, dl.name]));
   const usedNames = new Set<string>();
-  const csvRow = (cells: unknown[]) => cells.map(escapeCsvCell).join(';');
-
-  if (tab === 'unified' || tab === 'master_tags') {
-    const header = 'Name;Process tag;Data log;Logging mode;Logging cycle;Data type;Smoothing;Deadband;Count;Comment\r\n';
-    const rows = tags
-      .map((rawTag, idx) => {
-        const isMaster = tab === 'master_tags';
-        const ut = rawTag as UnifiedTag;
-        const mt = rawTag as MasterLoggingTag;
-        const tagName = makeUniqueName(
-          sanitizeName((isMaster ? mt.name : ut.name) || rawTag.description || `Unified_Tag_${idx + 1}`),
-          usedNames
-        );
-        const processTag = (isMaster ? mt.processTag : ut.processTag) || '';
-        const targetLog = isMaster
-          ? mt.targetLogName || logName
-          : (ut.dataLogId && dataLogMap.get(ut.dataLogId)) || logName;
-        const modeRaw = isMaster ? mt.loggingMode : ut.mode;
-        const mode = modeRaw === 'cyclic' ? 'Cyclic' : modeRaw === 'ondemand' ? 'On demand' : 'On change';
-        const cycle = modeRaw === 'ondemand' ? 'None' : `${(rawTag.cycleSec || 1) * ((isMaster ? mt.cycleFactor : ut.cycleFactor) || 1)} s`;
-        const dataType = rawTag.dataType || 'Real';
-        const smoothing = (isMaster ? mt.smoothingMode : ut.smoothingMode) || 'no_smoothing';
-        const delta = (isMaster ? mt.smoothingDelta : ut.smoothingDelta) ?? 0;
-        const comment = rawTag.description || '';
-        return csvRow([tagName, processTag, targetLog, mode, cycle, dataType, smoothing, delta, rawTag.count || 1, comment]);
-      })
-      .join('\r\n');
-
-    return BOM + header + rows;
-  }
-
-  if (tab === 'comfort') {
-    const header = 'Name;Data log;Logging mode;Logging cycle;Acquisition cycle;Data type;Count;Comment\r\n';
-    const rows = (tags as ComfortTag[])
-      .map((tag, idx) => {
-        const tagName = makeUniqueName(sanitizeName(tag.name || tag.description || `Comfort_Tag_${idx + 1}`), usedNames);
-        const targetLog = (tag.dataLogId && dataLogMap.get(tag.dataLogId)) || logName;
-        const mode = tag.mode === 'cyclic' ? 'Cyclic' : 'On change';
-        const safeCycle = Math.max(1, tag.cycleSec || 1);
-        const cycle = tag.mode === 'cyclic' ? `${safeCycle} s` : 'None';
-        const acqCycle = `${safeCycle} s`;
-        const comment = tag.description || 'Comfort Historical Data';
-        return csvRow([tagName, targetLog, mode, cycle, acqCycle, tag.dataType || 'Real', tag.count || 1, comment]);
-      })
-      .join('\r\n');
-
-    return BOM + header + rows;
-  }
-
-  const header = 'Name;Archive name;Archive type;Cycle time;Data type;Count;Comment\r\n';
-  const rows = (tags as ProfessionalTag[])
-    .map((tag, idx) => {
-      const tagName = makeUniqueName(sanitizeName(tag.name || tag.description || `SCADA_Tag_${idx + 1}`), usedNames);
-      const archiveType = (tag.archiveType || (tag.cycleSec <= 60 ? 'fast' : 'slow')).toUpperCase();
-      const cycle = `${tag.cycleSec} s`;
-      const archiveName = archiveType === 'FAST' ? 'TagLoggingFast' : 'TagLoggingSlow';
-      const comment = tag.description || 'WinCC Professional / V7-V8 MS SQL';
-      return csvRow([tagName, archiveName, archiveType, cycle, tag.dataType || 'Real', tag.count || 1, comment]);
-    })
-    .join('\r\n');
-
-  return BOM + header + rows;
+  return toCsv([
+    TIA_LOGGING_REF_HEADERS,
+    ...tags.map((tag, index) => {
+      const item = toExportTag(tab, tag, index, logName, logNames);
+      return loggingRow(item, makeUniqueName(item.name, usedNames), item.count);
+    }),
+  ]);
 }
 
 export function generateTiaPortalAlarmCsv(
-  alarmTags: (UnifiedAlarmTag | ComfortAlarmTag | ProfessionalAlarmTag)[],
+  alarmTags: AnyAlarmTag[],
   alarmLogs?: { id: string; name: string }[]
 ): string {
-  const BOM = '\uFEFF';
-  const header = 'Name;Alarm log;Alarm class;Trigger type;Events per day;Count;Comment\r\n';
-  const alarmLogMap = new Map((alarmLogs || []).map((al) => [al.id, al.name]));
+  const logNames = new Map((alarmLogs || []).map((al) => [al.id, al.name]));
   const usedNames = new Set<string>();
-  const rows = alarmTags
-    .map((at, idx) => {
-      const name = makeUniqueName(sanitizeName(at.name || `Alarm_${idx + 1}`), usedNames);
-      const targetLog = (at.alarmLogId && alarmLogMap.get(at.alarmLogId)) || 'Alarms_log';
-      const count = at.count || 1;
-      const totalEv = Math.round((at.eventsPerDay || 0) * count);
-      const alarmClass = at.alarmClass || 'Alarm';
-      const triggerType = at.triggerType || 'digital';
-      const comment = `Events: ${at.eventsPerDay}/day, Count: ${count}x, Total: ${totalEv} ev/day`;
-      return [name, targetLog, alarmClass, triggerType, at.eventsPerDay, count, comment]
-        .map(escapeCsvCell)
-        .join(';');
-    })
-    .join('\r\n');
-
-  return BOM + header + rows;
+  return toCsv([
+    ['Name', 'Alarm log', 'Alarm class', 'Trigger type', 'Events per day', 'Count', 'Comment'],
+    ...alarmTags.map((alarm, index) => {
+      const count = Math.max(1, Math.floor(safeFinite(alarm.count, 1)));
+      const total = Math.round(safeFinite(alarm.eventsPerDay, 0) * count);
+      return [
+        makeUniqueName(sanitizeName(alarm.name || `Alarm_${index + 1}`), usedNames),
+        (alarm.alarmLogId && logNames.get(alarm.alarmLogId)) || 'Alarms_log',
+        alarm.alarmClass || 'Alarm',
+        alarm.triggerType || 'digital',
+        alarm.eventsPerDay,
+        count,
+        `Events: ${alarm.eventsPerDay}/day, Count: ${count}x, Total: ${total} ev/day`,
+      ];
+    }),
+  ]);
 }
 
 export function downloadFile(content: string, filename: string, mimeType: string = 'text/csv;charset=utf-8') {
@@ -726,7 +535,7 @@ export function downloadFile(content: string, filename: string, mimeType: string
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
 export function downloadXlsxFile(data: Uint8Array | ArrayBuffer, filename: string) {
@@ -740,5 +549,5 @@ export function downloadXlsxFile(data: Uint8Array | ArrayBuffer, filename: strin
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }

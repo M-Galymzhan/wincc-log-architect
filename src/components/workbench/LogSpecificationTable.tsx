@@ -14,13 +14,15 @@ import {
   formatTiaDaysSpan,
   formatTiaTimeSpan,
 } from '../../lib/calculator/sizingHelpers';
+import { formatRetention } from '../../lib/calculator/common';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 
 interface UnifiedLogSpecTableProps {
   lang: Language;
   logItems: CalculatedLogItem[];
   storageBackend: UnifiedStorageBackend;
-  maxSegmentsPerLog: number;
+  totalSegments: number;
+  recommendedSegments: number;
   sqlLdfGb: number;
   totalStorageUsedMb: number;
   storageOccupancyPct: number;
@@ -33,7 +35,8 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
     lang,
     logItems,
     storageBackend,
-    maxSegmentsPerLog,
+    totalSegments,
+    recommendedSegments,
     sqlLdfGb,
     totalStorageUsedMb,
     storageOccupancyPct,
@@ -56,8 +59,8 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
       const logSpan = formatTiaDaysSpan(item.retentionDays);
       const lines = [
         `[${item.name}]`,
-        `Maximum segment size (MB): ${item.sqliteSegmentMb}`,
-        `Maximum log size (MB): ${Math.round(item.totalLogMb)}`,
+        `Maximum segment size (MB): ${Math.ceil(item.sqliteSegmentMb)}`,
+        `Maximum log size (MB): ${Math.ceil(item.totalLogMb)}`,
         `Segment time period: ${segSpan}`,
         `Log time period: ${logSpan}`,
         `Storage location: ${mountPath}`,
@@ -114,10 +117,9 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {activeLogs.map((item) => {
-                const segOver = item.totalSegments > maxSegmentsPerLog;
                 const segUnder3 = !isMssql && item.entriesPerDay > 0 && item.totalSegments < 3;
-                const segValueToCopy = String(Math.round(item.sqliteSegmentMb));
-                const logValueToCopy = String(Math.round(item.totalLogMb));
+                const segValueToCopy = String(Math.ceil(item.sqliteSegmentMb));
+                const logValueToCopy = String(Math.ceil(item.totalLogMb));
                 const categoryBadge =
                   item.category === 'data'
                     ? 'bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6]'
@@ -167,7 +169,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                         <span>
                           {isMssql && item.segmentMdfGb !== undefined
                             ? `${item.segmentMdfGb.toFixed(2)} GB`
-                            : `${item.sqliteSegmentMb} MB`}
+                            : `${item.sqliteSegmentMb.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} MB`}
                         </span>
                         {copiedId === `seg-${item.id}` ? (
                           <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
@@ -182,7 +184,11 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                         type="button"
                         onClick={() => handleCopy(`log-${item.id}`, logValueToCopy)}
                         title={lang === 'ru' ? 'Копировать Max log size (MB)' : 'Copy Max log size (MB)'}
-                        className="inline-flex items-center gap-1.5 font-mono num-tabular font-semibold px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1524] text-slate-900 dark:text-slate-100 hover:border-[#00646E] transition-colors cursor-pointer"
+                        className={`inline-flex items-center gap-1.5 font-mono num-tabular font-semibold px-2 py-1 rounded border transition-colors cursor-pointer ${
+                          item.logLimitExceeded
+                            ? 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1524] text-slate-900 dark:text-slate-100 hover:border-[#00646E]'
+                        }`}
                       >
                         <span>{formatCompactSize(item.totalLogMb)}</span>
                         {copiedId === `log-${item.id}` ? (
@@ -212,14 +218,12 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                     <td className="px-3 py-2.5 text-right font-mono num-tabular font-semibold">
                       <span
                         className={
-                          segOver
-                            ? 'text-red-700 dark:text-red-400'
-                            : segUnder3
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : 'text-slate-900 dark:text-slate-100'
+                          segUnder3
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-slate-900 dark:text-slate-100'
                         }
                       >
-                        {item.totalSegments} / {maxSegmentsPerLog}
+                        {item.totalSegments.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')}
                       </span>
                     </td>
 
@@ -261,8 +265,22 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                 <td className="px-3 py-2 font-bold text-[#00646E] dark:text-[#22C4D6]">
                   {formatCompactSize(totalStorageUsedMb)} ({storageOccupancyPct.toFixed(1)}%)
                 </td>
-                <td colSpan={3} className="px-3 py-2 text-right text-[11px] text-slate-600 dark:text-slate-400">
-                  {mountPath}
+                <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">{mountPath}</td>
+                <td colSpan={2} className="px-3 py-2 text-right whitespace-nowrap">
+                  <span
+                    title={
+                      lang === 'ru'
+                        ? `Siemens рекомендует не больше ${recommendedSegments} сегментов во всех журналах`
+                        : `Siemens recommends at most ${recommendedSegments} segments in all logs`
+                    }
+                    className={
+                      totalSegments > recommendedSegments
+                        ? 'font-bold text-amber-700 dark:text-amber-400'
+                        : 'text-slate-700 dark:text-slate-300'
+                    }
+                  >
+                    {totalSegments.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} {lang === 'ru' ? 'сегм.' : 'segs'}
+                  </span>
                 </td>
               </tr>
             </tfoot>
@@ -325,19 +343,17 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
             <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
               <tr>
                 <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Журнал' : 'Log Name'}</th>
-                <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Зап./файл' : 'Records / log'}</th>
-                <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Файлов (Sequence)' : 'Log files'}</th>
-                <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? '1 файл / Итого' : 'Single / Total'}</th>
-                <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Факт. глубина' : 'Actual retention'}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Зап. в сегменте' : 'Records / segment'}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Сегментов' : 'Segments'}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Итого / 1 сегмент' : 'Total / segment'}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Реально хранится' : 'Really kept'}</th>
                 <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Путь' : 'Path'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono num-tabular">
               {activeLogs.map((item) => {
                 const shortRetention =
-                  item.logMethod === 'circular' &&
-                  item.entriesPerDay > 0 &&
-                  item.actualRetentionDays < item.retentionDays * 0.9;
+                  item.entriesPerDay > 0 && item.actualRetentionDays < item.retentionDays * 0.999;
                 return (
                   <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="px-3 py-2.5">
@@ -383,19 +399,27 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                         {formatCompactSize(item.totalLogMb)}
                       </div>
                       <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                        {item.fileSizeMb.toFixed(1)} MB / {lang === 'ru' ? 'файл' : 'file'}
+                        {formatCompactSize(item.fileSizeMb)} / {lang === 'ru' ? 'сегмент' : 'segment'}
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
                       <span
                         className={
                           shortRetention
-                            ? 'font-semibold text-amber-700 dark:text-amber-400'
+                            ? item.retentionLimited
+                              ? 'font-semibold text-red-700 dark:text-red-400'
+                              : 'font-semibold text-amber-700 dark:text-amber-400'
                             : 'text-slate-800 dark:text-slate-200'
                         }
                       >
-                        {item.actualRetentionDays.toFixed(1)} {lang === 'ru' ? 'дн' : 'd'}
+                        {formatRetention(item.actualRetentionDays, lang)}
                       </span>
+                      {shortRetention && (
+                        <span className="text-slate-600 dark:text-slate-400">
+                          {' '}
+                          {lang === 'ru' ? `из ${item.retentionDays} дн` : `of ${item.retentionDays} d`}
+                        </span>
+                      )}
                       <div className="text-[10px] font-sans text-slate-600 dark:text-slate-400">
                         {item.logMethod === 'circular'
                           ? lang === 'ru'

@@ -1,6 +1,18 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
+@theme {
+  --font-sans: 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, Consolas, monospace;
+}
+
+/* Paper is white, so the dark theme never applies to print */
+@custom-variant dark {
+  @media not print {
+    &:where(.dark, .dark *) {
+      @slot;
+    }
+  }
+}
 
 :root {
   --siemens-petrol: #00646e;
@@ -23,25 +35,27 @@
   --status-danger: #b91c1c;
 }
 
-.dark {
-  --siemens-petrol: #007d8a;
-  --siemens-petrol-hover: #0094a3;
-  --siemens-cyan: #22c4d6;
-  --siemens-accent: #f59e0b;
+@media not print {
+  .dark {
+    --siemens-petrol: #007d8a;
+    --siemens-petrol-hover: #0094a3;
+    --siemens-cyan: #22c4d6;
+    --siemens-accent: #f59e0b;
 
-  --bg-canvas: #090f1a;
-  --bg-surface: #111827;
-  --bg-subtle: #0d1524;
-  --border-default: #1e293b;
-  --border-strong: #334155;
+    --bg-canvas: #090f1a;
+    --bg-surface: #111827;
+    --bg-subtle: #0d1524;
+    --border-default: #1e293b;
+    --border-strong: #334155;
 
-  --text-main: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
+    --text-main: #f8fafc;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
 
-  --status-ok: #34d399;
-  --status-warn: #fbbf24;
-  --status-danger: #f87171;
+    --status-ok: #34d399;
+    --status-warn: #fbbf24;
+    --status-danger: #f87171;
+  }
 }
 
 html {
@@ -58,7 +72,7 @@ body {
   background-color: var(--bg-canvas);
   color: var(--text-main);
   min-height: 100vh;
-  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   overflow-x: clip;
   caret-color: var(--siemens-cyan);
 }
@@ -206,28 +220,55 @@ option {
 
 /* Print stylesheet for A4 engineering reports */
 @media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  html,
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    color-scheme: light !important;
+    overflow: visible !important;
   }
   .no-print,
   header,
-  nav,
-  button {
+  nav {
     display: none !important;
+  }
+  /* An open dialog is printed alone: everything outside it is hidden */
+  body:has([aria-modal='true'])
+    *:not(:has([aria-modal='true'])):not([aria-modal='true']):not([aria-modal='true'] *) {
+    display: none !important;
+  }
+  [aria-modal='true'] {
+    border: none !important;
+    max-width: none !important;
+    overflow: visible !important;
   }
   .surface-card,
   .surface-subtle {
     background: #ffffff !important;
-    border: 1px solid #cbd5e1 !important;
     box-shadow: none !important;
+  }
+  .surface-subtle {
+    break-inside: avoid;
+  }
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+  tr {
     break-inside: avoid;
   }
   .fixed {
     position: static !important;
+    display: block !important;
+    padding: 0 !important;
+    background: none !important;
   }
-  div[class*="overflow-y-auto"],
-  div[class*="max-h-"] {
+  div[class*='overflow-y-auto'],
+  div[class*='max-h-'] {
     overflow: visible !important;
     max-height: none !important;
   }

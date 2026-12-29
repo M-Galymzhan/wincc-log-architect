@@ -13,6 +13,8 @@ import {
   createId,
 } from '../../lib/types';
 import { translations, formatPlural } from '../../lib/i18n';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback';
+import type { ProjectContextValue } from '../../hooks/useProjectStore';
 import { NetworkBandwidthCard } from '../NetworkBandwidthCard';
 import { BulkAddModal } from '../BulkAddModal';
 import { BulkAddAlarmModal } from '../BulkAddAlarmModal';
@@ -22,8 +24,10 @@ import { ExportTiaDropdown } from '../ExportTiaDropdown';
 import { NumericInput } from '../ui/NumericInput';
 import { WorkbenchLayout } from '../workbench/WorkbenchLayout';
 import { TagDataTable, TagDataTableColumn } from '../workbench/TagDataTable';
+import { TAG_ROW_HEIGHT, TagIdentityCell } from '../workbench/TagIdentityCell';
+import { AlarmSignalsTable } from '../workbench/AlarmSignalsTable';
 import { KpiMetricCard, KpiStatGrid, Isa18StatusCard } from '../workbench/KpiRail';
-import { WarningsPanel } from '../workbench/WarningsPanel';
+import { WarningsPanel, statusFromIssues } from '../workbench/WarningsPanel';
 import { StorageBreakdownBar } from '../charts/StorageBreakdownBar';
 import { SqlCapGauge } from '../charts/SqlCapGauge';
 import {
@@ -39,8 +43,12 @@ import {
   estimateMaxRetentionDays,
   estimateProTagRowMetrics,
   formatCompactSize,
+  formatRate,
 } from '../../lib/calculator/sizingHelpers';
 import { convertToProfessionalTags, ParsedTagItem } from '../../lib/tagImporter';
+import { buildBulkRows } from '../../lib/bulkTags';
+import { PRO_FAST_MAX_CYCLE_SEC, isProFastTag } from '../../lib/calculator/loggingRates';
+import { importToast } from '../ImportTagsModal';
 import {
   Plus,
   Trash2,
@@ -61,8 +69,9 @@ interface ProfessionalTabProps {
   setConfig: React.Dispatch<React.SetStateAction<ProfessionalConfig>>;
   result: ProfessionalResult;
   lang: Language;
-  onShowToast?: (message: string, type?: ToastMessage['type'], undoAction?: () => void) => void;
-  onUndo?: () => void;
+  onShowToast: (message: string, type?: ToastMessage['type']) => void;
+  /** Changes the project in one undo step and offers to undo it in the toast. */
+  onApply: ProjectContextValue['updateProject'];
 }
 
 const DATA_TYPES: TagDataType[] = ['Real', 'LReal', 'DInt', 'Int', 'Bool', 'String'];
@@ -74,18 +83,32 @@ const PRO_RETENTION_PRESETS = [
   { days: 1095, labelRu: '3 года', labelEn: '3 yrs' },
   { days: 1825, labelRu: '5 лет', labelEn: '5 yrs' },
 ];
-const ALARM_CLASSES: Array<'Alarm' | 'Warning' | 'Event'> = ['Alarm', 'Warning', 'Event'];
 
 export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
-  ({ tags, setTags, config, setConfig, result, lang, onShowToast, onUndo }) => {
+  ({ tags, setTags, config, setConfig, result, lang, onShowToast, onApply }) => {
     const t = translations[lang];
+    const applyTags = useCallback(
+      (
+        updater: (prev: ProfessionalTag[]) => ProfessionalTag[],
+        message: string,
+        type?: ToastMessage['type']
+      ) => onApply((p) => ({ ...p, proTags: updater(p.proTags) }), message, type),
+      [onApply]
+    );
+    const applyConfig = useCallback(
+      (
+        updater: (prev: ProfessionalConfig) => ProfessionalConfig,
+        message: string,
+        type?: ToastMessage['type']
+      ) => onApply((p) => ({ ...p, proConfig: updater(p.proConfig) }), message, type),
+      [onApply]
+    );
     const [activeCategory, setActiveCategory] = useState<'data' | 'alarm'>('data');
     const [archiveFilter, setArchiveFilter] = useState<string>('all');
     const [typeFilter, setTypeFilter] = useState<string>('all');
     const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
     const [isBulkAlarmModalOpen, setIsBulkAlarmModalOpen] = useState(false);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-    const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const [confirmState, setConfirmState] = useState<{
       open: boolean;
       kind: 'clear_tags' | 'clear_alarms';
@@ -94,20 +117,11 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
     const alarmTags: ProfessionalAlarmTag[] = useMemo(() => config.alarmTags || [], [config.alarmTags]);
     const diskCapGb = config.diskCapacityGb || 500;
 
-    const handleCopyValue = useCallback(
-      (key: string, value: string) => {
-        if (typeof navigator !== 'undefined' && navigator.clipboard) {
-          navigator.clipboard.writeText(value).then(() => {
-            setCopiedKey(key);
-            window.setTimeout(() => setCopiedKey(null), 1500);
-          });
-        }
-      },
-      []
-    );
+    const { copiedId: copiedKey, copyText } = useCopyFeedback();
+    const handleCopyValue = (key: string, value: string) => void copyText(value, key);
 
     const handleAddSingleAlarm = () => {
-      setConfig((prev) => ({
+      applyConfig((prev) => ({
         ...prev,
         includeAlarmLogging: true,
         alarmTags: [
@@ -122,8 +136,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             alarmLogId: 'alarm_logging',
           },
         ],
-      }));
-      onShowToast?.(lang === 'ru' ? 'Тревога добавлена' : 'Alarm added', 'success', onUndo);
+      }), lang === 'ru' ? 'Тревога добавлена' : 'Alarm added', 'success');
     };
 
     const handleUpdateTag = useCallback(
@@ -133,7 +146,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             if (tag.id !== id) return tag;
             const merged = { ...tag, ...patch };
             if (patch.cycleSec !== undefined && patch.archiveType === undefined) {
-              merged.archiveType = patch.cycleSec <= 60 ? 'fast' : 'slow';
+              merged.archiveType = patch.cycleSec <= PRO_FAST_MAX_CYCLE_SEC ? 'fast' : 'slow';
             }
             return merged;
           })
@@ -144,25 +157,24 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
 
     const handleDeleteTag = useCallback(
       (id: string) => {
-        setTags((prev) => prev.filter((tag) => tag.id !== id));
-        onShowToast?.(lang === 'ru' ? 'Тег удален' : 'Tag removed', 'info', onUndo);
+        applyTags((prev) => prev.filter((tag) => tag.id !== id), lang === 'ru' ? 'Тег удалён' : 'Tag removed', 'info');
       },
-      [setTags, onShowToast, lang, onUndo]
+      [applyTags, lang]
     );
 
     const handleAddTag = () => {
-      setTags((prev) => [
+      applyTags((prev) => [
         ...prev,
         {
           id: createId('pt'),
-          description: `SCADA_Tag_${prev.length + 1}`,
+          name: `SCADA_Tag_${prev.length + 1}`,
+          description: '',
           cycleSec: 2,
           count: 1,
           archiveType: 'fast',
           dataType: 'Real',
         },
-      ]);
-      onShowToast?.(lang === 'ru' ? 'Тег добавлен' : 'Tag added', 'success');
+      ], lang === 'ru' ? 'Тег добавлен' : 'Tag added', 'success');
     };
 
     const handleBulkAdd = (params: {
@@ -173,47 +185,31 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
       dataType?: TagDataType;
       asGroup?: boolean;
     }) => {
-      const archiveType = params.archiveType || (params.cycleSec <= 60 ? 'fast' : 'slow');
-      if (params.asGroup !== false) {
-        setTags((prev) => [
-          ...prev,
-          {
-            id: createId('pt'),
-            description: `${params.prefix} (${params.count}x)`,
-            cycleSec: params.cycleSec,
-            count: params.count,
-            archiveType,
-            dataType: params.dataType || 'Real',
-          },
-        ]);
-      } else {
-        const limit = Math.min(params.count, 500);
-        const batch: ProfessionalTag[] = Array.from({ length: limit }, (_, idx) => ({
-          id: createId('pt'),
-          description: `${params.prefix}${idx + 1}`,
-          cycleSec: params.cycleSec,
-          count: 1,
-          archiveType,
-          dataType: params.dataType || 'Real',
-        }));
-        setTags((prev) => [...prev, ...batch]);
-      }
-      onShowToast?.(
-        lang === 'ru' ? `Добавлено тегов: ${params.count}` : `Added ${params.count} tags`,
-        'success',
-        onUndo
+      const rows = buildBulkRows<ProfessionalTag>(params, ({ name, count }) => ({
+        id: createId('pt'),
+        name,
+        description: '',
+        cycleSec: params.cycleSec,
+        count,
+        archiveType:
+          params.archiveType || (params.cycleSec <= PRO_FAST_MAX_CYCLE_SEC ? 'fast' : 'slow'),
+        dataType: params.dataType || 'Real',
+      }));
+      const added = rows.reduce((sum, row) => sum + row.count, 0);
+      applyTags(
+        (prev) => [...prev, ...rows],
+        lang === 'ru' ? `Добавлено тегов: ${added}` : `Added ${added} tags`
       );
     };
 
     const handleImportTags = (parsed: ParsedTagItem[], mode: 'append' | 'replace') => {
       const converted = convertToProfessionalTags(parsed);
-      setTags((prev) => (mode === 'replace' ? converted : [...prev, ...converted]));
-      onShowToast?.(t.importToastSuccess.replace('{n}', String(converted.length)), 'success', onUndo);
+      applyTags((prev) => (mode === 'replace' ? converted : [...prev, ...converted]), importToast(converted.length, [], lang), 'success');
     };
 
     const filteredTags = useMemo(() => {
       return tags.filter((tag) => {
-        const effectiveType = tag.cycleSec <= 60 ? 'fast' : 'slow';
+        const effectiveType = isProFastTag(tag) ? 'fast' : 'slow';
         if (archiveFilter !== 'all' && effectiveType !== archiveFilter) return false;
         if (typeFilter !== 'all' && (tag.dataType || 'Real') !== typeFilter) return false;
         return true;
@@ -223,23 +219,22 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
     const columns: TagDataTableColumn<ProfessionalTag>[] = useMemo(
       () => [
         {
-          key: 'description',
-          header: lang === 'ru' ? 'Имя / Описание тега' : 'Tag Name / Description',
-          widthClass: 'min-w-[180px]',
+          key: 'identity',
+          header: lang === 'ru' ? 'Имя и описание тега' : 'Tag name and description',
+          widthClass: 'min-w-[200px]',
           render: (tag) => (
-            <input
-              type="text"
-              value={tag.description}
-              onChange={(e) => handleUpdateTag(tag.id, { description: e.target.value })}
-              aria-label={lang === 'ru' ? 'Описание тега' : 'Tag description'}
-              className="w-full min-h-[34px] px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
+            <TagIdentityCell
+              lang={lang}
+              name={tag.name}
+              description={tag.description}
+              onChange={(patch) => handleUpdateTag(tag.id, patch)}
             />
           ),
         },
         {
           key: 'dataType',
           header: lang === 'ru' ? 'Тип' : 'Type',
-          widthClass: 'w-24',
+          widthClass: 'w-24 min-w-[92px]',
           render: (tag) => (
             <select
               value={tag.dataType || 'Real'}
@@ -273,7 +268,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
         {
           key: 'count',
           header: lang === 'ru' ? 'Кол-во' : 'Qty',
-          widthClass: 'w-24',
+          widthClass: 'w-24 min-w-[92px]',
           render: (tag) => (
             <NumericInput
               compact
@@ -290,7 +285,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           header: lang === 'ru' ? 'Архив SQL' : 'SQL Archive',
           widthClass: 'w-32',
           render: (tag) => {
-            const isFast = tag.cycleSec <= 60;
+            const isFast = isProFastTag(tag);
             return (
               <span
                 className={`inline-block px-2 py-0.5 rounded font-mono text-[11px] font-semibold ${
@@ -307,7 +302,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
         {
           key: 'impact',
           header: lang === 'ru' ? 'Вклад' : 'Impact',
-          widthClass: 'w-28',
+          widthClass: 'w-28 whitespace-nowrap',
           align: 'right',
           render: (tag) => {
             const m = estimateProTagRowMetrics(
@@ -321,9 +316,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                   {formatCompactSize(m.totalMb)}
                 </div>
                 <div className="text-[10px] text-slate-600 dark:text-slate-400">
-                  {m.ratePerSec >= 10
-                    ? `${Math.round(m.ratePerSec)}`
-                    : m.ratePerSec.toFixed(1)}{' '}
+                  {formatRate(m.ratePerSec)}{' '}
                   {lang === 'ru' ? 'зап/с' : 'rec/s'}
                 </div>
               </div>
@@ -339,7 +332,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             <button
               type="button"
               onClick={() => handleDeleteTag(tag.id)}
-              aria-label={lang === 'ru' ? `Удалить ${tag.description}` : `Delete ${tag.description}`}
+              aria-label={lang === 'ru' ? `Удалить ${tag.name || tag.description}` : `Delete ${tag.name || tag.description}`}
               className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               <Trash2 className="w-4 h-4" aria-hidden="true" />
@@ -384,6 +377,9 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
       [alarmTags]
     );
 
+    // Directly below the main figure: at the end of the panel a remark would be out of sight
+    const issuesPanel = <WarningsPanel issues={result.issues} lang={lang} />;
+
     const kpiRail = (
       <>
         <KpiMetricCard
@@ -396,15 +392,10 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
               ? ` · ${lang === 'ru' ? `хватит на ~${maxFitDays} дн` : `fits ~${maxFitDays} d`}`
               : '')
           }
-          status={
-            result.expressLimitExceeded || result.segmentLimitExceeded || result.storageOccupancyPct > 90
-              ? 'critical'
-              : result.warnings.length > 0
-                ? 'warning'
-                : 'safe'
-          }
+          status={statusFromIssues(result.issues)}
           copyText={primaryDiskStr}
         />
+        {issuesPanel}
 
         <KpiStatGrid
           items={[
@@ -415,7 +406,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             },
             {
               label: lang === 'ru' ? 'Сегментов подключено' : 'Attached Segments',
-              value: `${result.totalAttachedSegments} / 200`,
+              value: `${result.totalAttachedSegments} / ${result.maxAttachedSegments}`,
               tone: result.segmentLimitExceeded ? 'critical' : 'default',
             },
             {
@@ -424,7 +415,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             },
             {
               label: lang === 'ru' ? 'Интенсивность записи' : 'Write Rate',
-              value: `${result.totalRatePerSec.toFixed(1)} ${lang === 'ru' ? 'зап/с' : 'rec/s'}`,
+              value: `${formatRate(result.totalRatePerSec)} ${lang === 'ru' ? 'зап/с' : 'rec/s'}`,
             },
           ]}
         />
@@ -432,7 +423,8 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
         <div className="workbench-panel p-4 space-y-4">
           <SqlCapGauge
             maxSegmentMdfGb={result.maxSegmentMdfGb}
-            isExpress={config.sqlEdition === 'express'}
+            limitGb={result.sqlDatabaseLimitGb}
+            maxAttachedSegments={result.maxAttachedSegments}
             totalAttachedSegments={result.totalAttachedSegments}
             lang={lang}
           />
@@ -447,7 +439,6 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
 
         <Isa18StatusCard assessment={result.isa18AlarmAssessment} lang={lang} />
         <NetworkBandwidthCard network={result.network} lang={lang} />
-        <WarningsPanel warnings={result.warnings} lang={lang} />
       </>
     );
 
@@ -459,7 +450,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           mobileSummaryPrimaryLabel={lang === 'ru' ? 'Диск SQL' : 'SQL Disk'}
           mobileSummaryPrimaryValue={primaryDiskStr}
           mobileSummarySecondaryLabel={lang === 'ru' ? 'Сегменты' : 'Segments'}
-          mobileSummarySecondaryValue={`${result.totalAttachedSegments}/200`}
+          mobileSummarySecondaryValue={`${result.totalAttachedSegments}/${result.maxAttachedSegments}`}
           warningCount={result.warnings.length}
         >
           {/* 1. SQL Server Parameters */}
@@ -472,7 +463,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                 </h2>
               </div>
               <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
-                Fast &lt;= 60s (~16 B) / Slow &gt; 60s (~48 B)
+                Fast &lt;= 60s (~16 B) / Slow &gt; 60s (~36 B)
               </span>
             </div>
 
@@ -493,7 +484,12 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                   className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-900 dark:text-slate-100"
                 >
                   <option value="standard_enterprise">SQL Server Standard / Enterprise</option>
-                  <option value="express">SQL Server Express (10 GB / segment)</option>
+                  <option value="express">
+                    {lang === 'ru' ? 'Express до 2022 (10 ГБ на базу)' : 'Express up to 2022 (10 GB per database)'}
+                  </option>
+                  <option value="express_2025">
+                    {lang === 'ru' ? 'SQL Server 2025 Express (50 ГБ на базу)' : 'SQL Server 2025 Express (50 GB per database)'}
+                  </option>
                 </select>
               </div>
 
@@ -648,7 +644,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                     <NumericInput
                       compact
                       ariaLabel={lang === 'ru' ? 'Записей Audit в сутки' : 'Audit entries per day'}
-                      value={config.auditEntriesPerDay || 50}
+                      value={config.auditEntriesPerDay ?? 50}
                       min={0}
                       integer
                       unit={lang === 'ru' ? '/сут' : '/d'}
@@ -822,12 +818,12 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                           opts
                         );
                         downloadXlsxFile(bytes, 'TIA_WinCC_Professional_Tags.xlsx');
-                        onShowToast?.(t.toastExportXlsx, 'success');
+                        onShowToast(t.toastExportXlsx, 'success');
                       }}
                       onExportCsv={() => {
                         const csv = generateTiaPortalCsv('professional', tags, 'TagLoggingFast');
                         downloadFile(csv, 'TIA_WinCC_Professional_Tags.csv');
-                        onShowToast?.(t.toastExportCsv, 'success');
+                        onShowToast(t.toastExportCsv, 'success');
                       }}
                     />
                     {tags.length > 0 && (
@@ -867,12 +863,12 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                           { ...opts, platform: 'professional' }
                         );
                         downloadXlsxFile(bytes, 'TIA_WinCC_Pro_Alarms.xlsx');
-                        onShowToast?.(t.toastExportXlsx, 'success');
+                        onShowToast(t.toastExportXlsx, 'success');
                       }}
                       onExportCsv={() => {
                         const csv = generateTiaPortalAlarmCsv(alarmTags, [{ id: 'alarm_logging', name: 'AlarmLogging' }]);
                         downloadFile(csv, 'TIA_WinCC_Pro_Alarms.csv');
-                        onShowToast?.(t.toastExportCsv, 'success');
+                        onShowToast(t.toastExportCsv, 'success');
                       }}
                     />
                     {alarmTags.length > 0 && (
@@ -894,6 +890,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                 lang={lang}
                 items={filteredTags}
                 columns={columns}
+                rowHeight={TAG_ROW_HEIGHT}
                 getSearchText={(tag) => `${tag.description} ${tag.name || ''} ${tag.dataType || 'Real'}`}
                 emptyMessage={
                   lang === 'ru'
@@ -928,7 +925,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                   setTags((prev) =>
                     prev.map((tag) =>
                       idSet.has(tag.id)
-                        ? { ...tag, cycleSec, archiveType: cycleSec <= 60 ? 'fast' : 'slow' }
+                        ? { ...tag, cycleSec, archiveType: cycleSec <= PRO_FAST_MAX_CYCLE_SEC ? 'fast' : 'slow' }
                         : tag
                     )
                   );
@@ -939,131 +936,29 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                 }}
                 onBulkDelete={(ids) => {
                   const idSet = new Set(ids);
-                  setTags((prev) => prev.filter((tag) => !idSet.has(tag.id)));
-                  onShowToast?.(
-                    lang === 'ru' ? `Удалено строк: ${ids.length}` : `Deleted ${ids.length} rows`,
-                    'info',
-                    onUndo
-                  );
+                  applyTags((prev) => prev.filter((tag) => !idSet.has(tag.id)), lang === 'ru' ? `Удалено строк: ${ids.length}` : `Deleted ${ids.length} rows`,
+                    'info');
                 }}
               />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
-                    <tr>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Сигнал тревоги' : 'Alarm Signal'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Класс' : 'Class'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Соб./сут' : 'Events/day'}</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">{lang === 'ru' ? 'Кол-во' : 'Qty'}</th>
-                      <th scope="col" className="px-3 py-2.5" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {alarmTags.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-600 dark:text-slate-400">
-                          {lang === 'ru'
-                            ? 'Детальные тревоги не добавлены. Используется общая интенсивность тревог в час.'
-                            : 'No detailed alarm signals added. Hourly alarm rate is used.'}
-                        </td>
-                      </tr>
-                    ) : (
-                      alarmTags.map((at) => (
-                        <tr key={at.id}>
-                          <td className="px-3 py-2 min-w-[180px]">
-                            <input
-                              type="text"
-                              value={at.name}
-                              onChange={(e) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, name: e.target.value } : item
-                                  ),
-                                }))
-                              }
-                              aria-label={lang === 'ru' ? 'Имя сигнала тревоги' : 'Alarm signal name'}
-                              className="w-full min-h-[34px] px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
-                            />
-                          </td>
-                          <td className="px-3 py-2 w-28">
-                            <select
-                              value={at.alarmClass || 'Alarm'}
-                              onChange={(e) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id
-                                      ? { ...item, alarmClass: e.target.value as 'Alarm' | 'Warning' | 'Event' }
-                                      : item
-                                  ),
-                                }))
-                              }
-                              aria-label={lang === 'ru' ? 'Класс тревоги' : 'Alarm class'}
-                              className="w-full min-h-[34px] px-1.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1524] text-slate-800 dark:text-slate-200"
-                            >
-                              {ALARM_CLASSES.map((cls) => (
-                                <option key={cls} value={cls}>
-                                  {cls}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="px-3 py-2 w-28">
-                            <NumericInput
-                              compact
-                              ariaLabel={lang === 'ru' ? 'Событий в сутки' : 'Events per day'}
-                              value={at.eventsPerDay}
-                              min={0}
-                              onChange={(val) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, eventsPerDay: val } : item
-                                  ),
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="px-3 py-2 w-20">
-                            <NumericInput
-                              compact
-                              ariaLabel={lang === 'ru' ? 'Количество' : 'Quantity'}
-                              value={at.count || 1}
-                              min={1}
-                              integer
-                              onChange={(val) =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).map((item) =>
-                                    item.id === at.id ? { ...item, count: val } : item
-                                  ),
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfig((prev) => ({
-                                  ...prev,
-                                  alarmTags: (prev.alarmTags || []).filter((item) => item.id !== at.id),
-                                }))
-                              }
-                              aria-label={lang === 'ru' ? `Удалить ${at.name}` : `Delete ${at.name}`}
-                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <AlarmSignalsTable<ProfessionalAlarmTag>
+                lang={lang}
+                alarms={alarmTags}
+                emptyMessage={lang === 'ru' ? 'Отдельные сигналы тревог не заданы.' : 'No individual alarms defined.'}
+                onChange={(updater) =>
+                  setConfig((prev) => ({ ...prev, alarmTags: updater(prev.alarmTags || []) }))
+                }
+                onDelete={(id) =>
+                  applyConfig(
+                    (prev) => ({
+                      ...prev,
+                      alarmTags: (prev.alarmTags || []).filter((item) => item.id !== id),
+                    }),
+                    lang === 'ru' ? 'Тревога удалена' : 'Alarm removed',
+                    'info'
+                  )
+                }
+              />
             )}
           </section>
         </WorkbenchLayout>
@@ -1082,14 +977,14 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           lang={lang}
           tab="professional"
           onAdd={(params) => {
-            setConfig((prev) => ({
+            applyConfig((prev) => ({
               ...prev,
               includeAlarmLogging: true,
               alarmTags: [
                 ...(prev.alarmTags || []),
                 {
                   id: createId('pat'),
-                  name: `${params.prefix} (${params.count}x)`,
+                  name: params.prefix.replace(/_+$/, '') || params.prefix,
                   alarmClass: params.alarmClass,
                   triggerType: params.triggerType,
                   eventsPerDay: params.eventsPerDay,
@@ -1097,12 +992,8 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                   alarmLogId: 'alarm_logging',
                 },
               ],
-            }));
-            onShowToast?.(
-              lang === 'ru' ? `Добавлено тревог: ${params.count}` : `Added ${params.count} alarms`,
-              'success',
-              onUndo
-            );
+            }), lang === 'ru' ? `Добавлено тревог: ${params.count}` : `Added ${params.count} alarms`,
+              'success');
           }}
         />
         <ImportTagsModal
@@ -1133,11 +1024,9 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           cancelLabel={t.btnCancel}
           onConfirm={() => {
             if (confirmState.kind === 'clear_tags') {
-              setTags([]);
-              onShowToast?.(lang === 'ru' ? 'Теги очищены' : 'Tags cleared', 'info', onUndo);
+              applyTags(() => [], lang === 'ru' ? 'Теги очищены' : 'Tags cleared', 'info');
             } else {
-              setConfig((prev) => ({ ...prev, alarmTags: [] }));
-              onShowToast?.(lang === 'ru' ? 'Тревоги очищены' : 'Alarms cleared', 'info', onUndo);
+              applyConfig((prev) => ({ ...prev, alarmTags: [] }), lang === 'ru' ? 'Тревоги очищены' : 'Alarms cleared', 'info');
             }
           }}
         />
