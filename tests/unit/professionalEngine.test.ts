@@ -97,6 +97,18 @@ describe('WinCC Professional / V7-V8 Engine (MS SQL Server)', () => {
     expect(withAudit.requiredIops).toBeGreaterThan(withoutAudit.requiredIops);
   });
 
+  it('warns about segments above the 2 GB Siemens recommends', () => {
+    const tags: ProfessionalTag[] = [
+      { id: '1', description: 'F', cycleSec: 1, count: 300, archiveType: 'fast', dataType: 'Real' },
+    ];
+    const warned = (segmentPeriod: ProfessionalConfig['segmentPeriod']) =>
+      calculateProfessional(tags, makeProConfig({ segmentPeriod }), 'en').warnings.filter((w) => w.includes('2 GB'));
+    // 0.5 GB a day, 3.4 GB a week; the month is already reported as over the Express limit
+    expect(warned('day')).toHaveLength(0);
+    expect(warned('week')).toHaveLength(1);
+    expect(warned('month')).toHaveLength(0);
+  });
+
   it('applies the 50 GB database limit of SQL Server 2025 Express', () => {
     const tags: ProfessionalTag[] = [
       { id: '1', description: 'F', cycleSec: 0.5, count: 150, archiveType: 'fast', dataType: 'Real' },

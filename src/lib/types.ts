@@ -291,7 +291,7 @@ export interface UnifiedResult {
 
 // WINCC COMFORT / ADVANCED
 export type ComfortDeviceType = 'comfort_panel' | 'rt_advanced';
-/** `comfort_panel` is the 7-12" class (20,000 entries per log). */
+/** `comfort_panel` is the 7-12" class and TP1500 Comfort Outdoor (20,000 entries per log). */
 export type ComfortDeviceModel =
   | 'ktp400_comfort'
   | 'comfort_panel'

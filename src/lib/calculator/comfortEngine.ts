@@ -64,8 +64,8 @@ const COMFORT_MODELS: Record<ComfortDeviceModel, ComfortModelSpecs> = {
     maxLogs: 50,
     maxTagsPerLog: 2_048,
     defaultRecordsPerSegment: 2_000,
-    labelRu: 'SIMATIC Comfort Panel 7-12" (TP/KP700-1200)',
-    labelEn: 'SIMATIC Comfort Panel 7-12" (TP/KP700-1200)',
+    labelRu: 'SIMATIC Comfort Panel 7-12" (TP/KP700-1200), TP1500 Outdoor',
+    labelEn: 'SIMATIC Comfort Panel 7-12" (TP/KP700-1200), TP1500 Outdoor',
   },
   comfort_panel_15_22: {
     ...PANEL_BASE,

@@ -3,7 +3,7 @@
 import React, { useRef } from 'react';
 import Link from 'next/link';
 import { ActiveTab, Language } from '../lib/types';
-import { translations } from '../lib/i18n';
+import { formatPlural, translations } from '../lib/i18n';
 import { Layers, HardDrive, Database, SlidersHorizontal, AlertTriangle } from 'lucide-react';
 
 interface NavigationTabsProps {
@@ -101,7 +101,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(
                 {tab.warnCount > 0 && (
                   <span
                     title={t.tabHasWarnings}
-                    aria-label={`${tab.warnCount} ${lang === 'ru' ? 'предупреждений' : 'warnings'}`}
+                    aria-label={formatPlural(tab.warnCount, lang, ['предупреждение', 'предупреждения', 'предупреждений'], ['warning', 'warnings'])}
                     className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-mono num-tabular font-semibold ${
                       isActive
                         ? 'bg-amber-400 text-amber-950'

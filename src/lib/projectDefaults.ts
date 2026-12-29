@@ -217,7 +217,8 @@ export function createDefaultProConfig(): ProfessionalConfig {
   return {
     sqlEdition: 'express',
     retentionDays: 90,
-    segmentPeriod: 'month',
+    // A month of these tags would exceed the 2 GB Siemens recommends for one segment
+    segmentPeriod: 'week',
     includeAlarmLogging: true,
     alarmsPerHour: 150,
     includeAudit: false,

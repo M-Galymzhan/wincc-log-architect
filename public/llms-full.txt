@@ -1,4 +1,4 @@
-# Siemens WinCC Log & Storage Architect v3.2.4 - Full Technical Reference
+# Siemens WinCC Log & Storage Architect v3.2.5 - Full Technical Reference
 
 Technical reference for engineers, search engines, and AI assistants evaluating Siemens SIMATIC WinCC archive sizing in TIA Portal V14-V21+ and SIMATIC WinCC V7.0-V8.0.
 
@@ -26,7 +26,7 @@ Technical reference for engineers, search engines, and AI assistants evaluating 
 
 ### Entries per Log, Including All Log Segments
 - **KTP400 / KP400 Comfort**: 10,000
-- **TP/KP700, TP/KP900, TP/KP1200 Comfort**: 20,000
+- **TP/KP700, TP/KP900, TP/KP1200 Comfort, TP1500 Comfort Outdoor**: 20,000
 - **TP/KP1500, TP1900, TP2200 Comfort**: 50,000
 - **WinCC RT Advanced (PC)**: 500,000
 
@@ -48,7 +48,7 @@ Data records per segment multiplied by the number of segments must not exceed th
 
 ### SQL Server Express & Segment Limits
 - The database limit of SQL Server Express (10 GB up to 2022, 50 GB in 2025) applies to every segment `.mdf`, not to the whole archive. The segment period (`day`, `week`, `month`) sets the size and the number of segments.
-- Siemens recommends at most 200 attached segments across all archives (SIOS 34473263).
+- Siemens recommends at most 200 attached segments across all archives and segments of at most 2 GB on the server (SIOS 34473263, written for PCS 7).
 - One alarm takes up to 4,000 B.
 - Transaction log `.ldf` overhead is sized at 25% of `.mdf` capacity (estimate).
 

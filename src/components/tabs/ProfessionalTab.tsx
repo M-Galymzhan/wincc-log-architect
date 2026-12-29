@@ -48,6 +48,7 @@ import {
 import { convertToProfessionalTags, ParsedTagItem } from '../../lib/tagImporter';
 import { buildBulkRows } from '../../lib/bulkTags';
 import { PRO_FAST_MAX_CYCLE_SEC, isProFastTag } from '../../lib/calculator/loggingRates';
+import { PRO_RECOMMENDED_SEGMENT_GB } from '../../lib/calculator/siemensLimits';
 import { importToast } from '../ImportTagsModal';
 import {
   Plus,
@@ -402,7 +403,11 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             {
               label: lang === 'ru' ? 'Макс. 1 сегмент .mdf' : 'Max Single .mdf',
               value: `${result.maxSegmentMdfGb.toFixed(2)} GB`,
-              tone: result.expressLimitExceeded ? 'critical' : 'accent',
+              tone: result.expressLimitExceeded
+                ? 'critical'
+                : result.maxSegmentMdfGb > PRO_RECOMMENDED_SEGMENT_GB
+                  ? 'warning'
+                  : 'accent',
             },
             {
               label: lang === 'ru' ? 'Сегментов подключено' : 'Attached Segments',

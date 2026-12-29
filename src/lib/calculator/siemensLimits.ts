@@ -152,6 +152,9 @@ export const PRO_ALARM_ENTRY_BYTES = 4000;
 /** SIMATIC SD card 2 GB: write/read cycles per cell from the Siemens data sheet. */
 export const SIMATIC_SD_2G_CYCLES = 100_000;
 
+/** Largest .mdf segment recommended on the server (SIOS 34473263, PCS 7 with WinCC V7.0 SP3 and newer). */
+export const PRO_RECOMMENDED_SEGMENT_GB = 2;
+
 export function getSqlDatabaseLimitGb(edition: SqlServerEdition | undefined): number {
   if (edition === 'express') return 10;
   if (edition === 'express_2025') return 50;
@@ -183,8 +186,8 @@ export const LIMIT_REFERENCES: LimitReference[] = [
     platform: 'comfort',
     labelRu: 'Записей в журнале вместе со всеми сегментами',
     labelEn: 'Entries per log including all segments',
-    valueRu: 'KTP400: 10 000; 7–12": 20 000; 15–22": 50 000',
-    valueEn: 'KTP400: 10,000; 7-12": 20,000; 15-22": 50,000',
+    valueRu: 'KTP400: 10 000; 7–12" и TP1500 Outdoor: 20 000; 15–22": 50 000',
+    valueEn: 'KTP400: 10,000; 7-12" and TP1500 Outdoor: 20,000; 15-22": 50,000',
     source: 'comfort_v21',
   },
   {
@@ -321,6 +324,14 @@ export const LIMIT_REFERENCES: LimitReference[] = [
     labelEn: 'Attached segments in all archives',
     valueRu: 'рекомендовано до 200',
     valueEn: 'up to 200 recommended',
+    source: 'sql_segments_200',
+  },
+  {
+    platform: 'professional',
+    labelRu: 'Размер одного сегмента .mdf',
+    labelEn: 'Size of one .mdf segment',
+    valueRu: 'рекомендовано до 2 ГБ (для PCS 7)',
+    valueEn: 'up to 2 GB recommended (for PCS 7)',
     source: 'sql_segments_200',
   },
   {

@@ -82,7 +82,7 @@ const RETENTION_PRESETS = [
 
 const COMFORT_MODEL_OPTIONS: { value: ComfortDeviceModel; label: string }[] = [
   { value: 'ktp400_comfort', label: 'KTP400 / KP400 Comfort' },
-  { value: 'comfort_panel', label: 'TP/KP700-1200 Comfort' },
+  { value: 'comfort_panel', label: 'TP/KP700-1200, TP1500 Outdoor' },
   { value: 'comfort_panel_15_22', label: 'TP/KP1500, TP1900, TP2200 Comfort' },
   { value: 'rt_advanced', label: 'WinCC RT Advanced (PC)' },
 ];

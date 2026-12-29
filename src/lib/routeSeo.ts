@@ -110,7 +110,7 @@ const ROUTE_DATA: Record<Language, Record<ActiveTab | 'home', RouteSeoConfig>> =
         {
           question: 'Сколько записей помещается в один журнал Comfort Panel?',
           answer:
-            'KTP400 и KP400: 10 000. TP/KP700-1200: 20 000. TP/KP1500, TP1900 и TP2200: 50 000. WinCC RT Advanced: 500 000. Лимит действует на журнал вместе со всеми его сегментами, поэтому сегменты не увеличивают срок хранения. Чтобы хранить дольше, разделите теги на несколько журналов или увеличьте цикл.',
+            'KTP400 и KP400: 10 000. TP/KP700-1200 и TP1500 Comfort Outdoor: 20 000. TP/KP1500, TP1900 и TP2200: 50 000. WinCC RT Advanced: 500 000. Лимит действует на журнал вместе со всеми его сегментами, поэтому сегменты не увеличивают срок хранения. Чтобы хранить дольше, разделите теги на несколько журналов или увеличьте цикл.',
         },
         {
           question: 'Что лучше выбрать для Comfort Panel: формат RDB или CSV?',
@@ -151,7 +151,7 @@ const ROUTE_DATA: Record<Language, Record<ActiveTab | 'home', RouteSeoConfig>> =
         {
           question: 'Сколько сегментов можно держать одновременно подключенными в WinCC?',
           answer:
-            'Siemens (SIOS 34473263) рекомендует не больше 200 одновременно подключённых сегментов в сумме по TagLoggingFast, TagLoggingSlow и AlarmLogging: иначе падает скорость SQL Server.',
+            'Siemens (SIOS 34473263) рекомендует не больше 200 одновременно подключённых сегментов в сумме по TagLoggingFast, TagLoggingSlow и AlarmLogging: иначе падает скорость SQL Server. Размер одного сегмента на сервере там же рекомендован до 2 ГБ. Документ написан для PCS 7.',
         },
         {
           question: 'По какому порогу WinCC разделяет теги на TagLoggingFast и TagLoggingSlow?',
@@ -292,7 +292,7 @@ const ROUTE_DATA: Record<Language, Record<ActiveTab | 'home', RouteSeoConfig>> =
         {
           question: 'How many records fit into one Comfort Panel log?',
           answer:
-            'KTP400 and KP400: 10,000. TP/KP700-1200: 20,000. TP/KP1500, TP1900, and TP2200: 50,000. WinCC RT Advanced: 500,000. The limit covers the log with all its segments, so more segments do not extend the retention. To keep data longer, split the tags into several logs or use a longer cycle.',
+            'KTP400 and KP400: 10,000. TP/KP700-1200 and TP1500 Comfort Outdoor: 20,000. TP/KP1500, TP1900, and TP2200: 50,000. WinCC RT Advanced: 500,000. The limit covers the log with all its segments, so more segments do not extend the retention. To keep data longer, split the tags into several logs or use a longer cycle.',
         },
         {
           question: 'Should I choose RDB or CSV on a Comfort Panel?',
@@ -333,7 +333,7 @@ const ROUTE_DATA: Record<Language, Record<ActiveTab | 'home', RouteSeoConfig>> =
         {
           question: 'How many SQL archive segments can stay attached simultaneously?',
           answer:
-            'Siemens (SIOS 34473263) recommends at most 200 attached segments in TagLoggingFast, TagLoggingSlow, and AlarmLogging together, otherwise SQL Server slows down.',
+            'Siemens (SIOS 34473263) recommends at most 200 attached segments in TagLoggingFast, TagLoggingSlow, and AlarmLogging together, otherwise SQL Server slows down. The same document, written for PCS 7, recommends segments of at most 2 GB on the server.',
         },
         {
           question: 'Where is the boundary between TagLoggingFast and TagLoggingSlow?',

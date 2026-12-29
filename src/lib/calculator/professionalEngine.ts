@@ -11,7 +11,7 @@ import { safeCount, safeFinite } from './common';
 import { isProFastTag, proLoggingRate, tagCount } from './loggingRates';
 import { assessIsa18 } from './isa18';
 import { IssueCollector } from './warnings';
-import { PRO_ALARM_ENTRY_BYTES, getSqlDatabaseLimitGb } from './siemensLimits';
+import { PRO_ALARM_ENTRY_BYTES, PRO_RECOMMENDED_SEGMENT_GB, getSqlDatabaseLimitGb } from './siemensLimits';
 
 /** Attached segments that keep SQL Server responsive (SIOS 34473263). */
 export const MAX_ATTACHED_SQL_SEGMENTS = 200;
@@ -306,6 +306,13 @@ export function calculateProfessional(
     issues.warn(
       `Сегмент .mdf (${maxSegmentMdfGb.toFixed(2)} ГБ) близок к пределу SQL Server Express (${sqlLimitGb} ГБ).`,
       `The .mdf segment (${maxSegmentMdfGb.toFixed(2)} GB) is close to the SQL Server Express limit (${sqlLimitGb} GB).`
+    );
+  }
+
+  if (!expressLimitExceeded && maxSegmentMdfGb > PRO_RECOMMENDED_SEGMENT_GB) {
+    issues.warn(
+      `Сегмент .mdf (${maxSegmentMdfGb.toFixed(2)} ГБ) больше ${PRO_RECOMMENDED_SEGMENT_GB} ГБ, которые Siemens рекомендует для серверов PCS 7 (SIOS 34473263). Сократите период сегмента.`,
+      `The .mdf segment (${maxSegmentMdfGb.toFixed(2)} GB) is larger than the ${PRO_RECOMMENDED_SEGMENT_GB} GB Siemens recommends for PCS 7 servers (SIOS 34473263). Shorten the segment period.`
     );
   }
 
