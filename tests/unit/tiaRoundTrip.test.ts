@@ -286,4 +286,50 @@ describe('TIA Portal round trip', () => {
       ['Own', 'PLC_2'],
     ]);
   });
+
+  it('always names a tag table, because TIA Portal rejects an empty path', async () => {
+    const bytes = await generateTiaPortalXlsx('unified', [
+      { ...tag, id: 'a', name: 'New', tia: undefined },
+      { ...tag, id: 'b', name: 'Imported', tia: { Path: 'PLC1\\Motors' } },
+    ]);
+    expect(readSheet(bytes, 'Hmi Tags').map((row) => [row.Name, row.Path])).toEqual([
+      ['New', 'Default tag table'],
+      ['Imported', 'PLC1\\Motors'],
+    ]);
+  });
+
+  it('writes only values that WinCC Unified accepts on import', async () => {
+    const plain = { ...tag, tia: undefined };
+    const row = async (item: UnifiedTag, connectionName?: string) =>
+      readSheet(await generateTiaPortalXlsx('unified', [item], 'Log', undefined, { connectionName }), 'Hmi Tags')[0];
+
+    expect(await row(plain)).toMatchObject({
+      Connection: '<No Value>',
+      'PLC tag': '<No Value>',
+      DataType: 'Real',
+      Length: 4,
+      'Acquisition mode': 'Cyclic in operation',
+    });
+    expect(await row({ ...plain, dataType: 'String' })).toMatchObject({
+      DataType: 'WString',
+      'HMI DataType': 'WString',
+      Length: 254,
+    });
+    expect(await row({ ...plain, dataType: 'String' }, 'PLC1_RIO1')).toMatchObject({
+      Connection: 'PLC1_RIO1',
+      'PLC tag': 'DB1.Pressure',
+      DataType: 'String',
+      'HMI DataType': 'WString',
+    });
+    // Tags that came from a Comfort Panel project
+    expect(await row({ ...plain, tia: { 'Acquisition mode': 'Cyclic continuous' } })).toMatchObject({
+      'Acquisition mode': 'Cyclic in operation',
+    });
+  });
+
+  it('keeps the PLC address for the calculator when no connection is given', async () => {
+    const bytes = await generateTiaPortalXlsx('unified', [{ ...tag, tia: undefined }]);
+    const parsed = await parseSpreadsheetBuffer(new Uint8Array(bytes).slice().buffer);
+    expect(convertToUnifiedTags(parsed.tags)[0].processTag).toBe('DB1.Pressure');
+  });
 });

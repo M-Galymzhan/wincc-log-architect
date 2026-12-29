@@ -25,6 +25,7 @@ import {
   TIA_DEFAULT_CELLS,
   TIA_HMI_TAGS_HEADERS,
   TIA_SUBSTITUTE_VALUE_HEADERS,
+  TIA_TYPE_LENGTH,
   isCommentColumn,
   isTiaColumn,
   parseCycle,
@@ -121,7 +122,11 @@ export function escapeCsvCell(val: unknown): string {
 }
 
 export interface TiaXlsxExportOptions {
-  /** Used for PLC tags that have no connection of their own. Internal HMI tags never get one. */
+  /**
+   * Used for PLC tags that have no connection of their own. Internal HMI tags never get one.
+   * It must exist in the TIA project: on an unknown name TIA Portal skips the rest of the row.
+   * Without it the tags are exported as internal ones.
+   */
   connectionName?: string;
   path?: string;
   expandCount?: boolean;
@@ -282,11 +287,14 @@ function acquisitionCells(tag: ExportTag, platform: 'unified' | 'comfort' | 'pro
   const effective = effectiveCycleSec(tag.cycleSec || 1, tag.cycleFactor);
   // A change can only be noticed when the value is read often enough
   const slowest = tag.mode === 'cyclic' ? effective : Math.min(1, effective);
-  const mode = tag.tia?.['Acquisition mode'];
+  // WinCC Unified has no "Cyclic continuous": TIA Portal V19 stops reading the row at it
+  const cyclic = platform === 'unified' ? 'Cyclic in operation' : 'Cyclic continuous';
+  const original = tag.tia?.['Acquisition mode'];
+  const mode = platform === 'unified' && original === 'Cyclic continuous' ? cyclic : original;
   const cycle = tag.tia?.['Acquisition cycle'];
   const originalSec = parseCycle(cycle);
   return {
-    mode: mode ?? (tag.mode === 'ondemand' ? 'On demand' : 'Cyclic continuous'),
+    mode: mode ?? (tag.mode === 'ondemand' ? 'On demand' : cyclic),
     cycle:
       cycle !== undefined && originalSec !== null && (originalSec <= slowest || tag.mode === 'ondemand')
         ? cycle
@@ -312,16 +320,19 @@ function hmiTagRow(params: {
   Object.assign(cells, tia);
 
   const acquisition = acquisitionCells(tag, platform);
-  const dataType = plcDataType(tag, 'DataType');
+  // TIA Portal rejects a PLC tag without a connection; the address stays in "Logging Config"
+  const isPlcTag = Boolean(tag.processTag) && cells.Connection !== NO_VALUE;
+  const plcType = plcDataType(tag, 'DataType');
+  // The text type of WinCC Unified itself is WString, String exists only in the PLC
+  const hmiType = (type: string) => (platform === 'unified' && type === 'String' ? 'WString' : type);
+  const dataType = isPlcTag ? plcType : hmiType(plcType);
   cells.Name = name;
-  cells['PLC tag'] = tag.processTag || NO_VALUE;
+  cells['PLC tag'] = isPlcTag ? tag.processTag : NO_VALUE;
   cells.DataType = dataType;
-  cells['HMI DataType'] = plcDataType(tag, 'HMI DataType');
+  cells['HMI DataType'] = hmiType(plcDataType(tag, 'HMI DataType'));
   cells.Length = tia.Length !== undefined && tia.DataType === dataType
     ? tia.Length
-    : tag.dataType === 'String'
-      ? 254
-      : 1;
+    : TIA_TYPE_LENGTH[tag.dataType];
   cells['Acquisition mode'] = acquisition.mode;
   cells['Acquisition cycle'] = acquisition.cycle;
 

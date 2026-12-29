@@ -69,9 +69,12 @@ export const TIA_SUBSTITUTE_VALUE_HEADERS = ['HMI Tag name', 'Substitute Value U
 
 export const NO_VALUE = '<No Value>';
 
+/** Tag table of every new device. TIA Portal V19 rejects "<No Value>" in the "Path" column. */
+export const DEFAULT_TAG_TABLE = 'Default tag table';
+
 /** What TIA Portal writes when a property has not been changed by the engineer. */
 export const TIA_DEFAULT_CELLS: Record<string, string | number> = {
-  Path: NO_VALUE,
+  Path: DEFAULT_TAG_TABLE,
   Connection: NO_VALUE,
   'PLC tag': NO_VALUE,
   Coding: 'Binary',
@@ -97,6 +100,16 @@ export const TIA_DEFAULT_CELLS: Record<string, string | number> = {
   RequiredFunctionRights: NO_VALUE,
   'Mandatory Commenting': 'False',
   Scope: 'System-wide',
+};
+
+/** "Length" in bytes. TIA Portal warns about every numeric tag whose length does not match its type. */
+export const TIA_TYPE_LENGTH: Record<TagDataType, number> = {
+  Bool: 1,
+  Int: 2,
+  DInt: 4,
+  Real: 4,
+  LReal: 8,
+  String: 254,
 };
 
 const KNOWN_COLUMNS = new Set([...TIA_HMI_TAGS_HEADERS, ...TIA_COMFORT_HMI_TAGS_HEADERS]);

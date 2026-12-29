@@ -9,11 +9,11 @@ import type { TiaXlsxExportOptions } from '../lib/tiaExporter';
 const CONN_STORAGE_KEY = 'wincc_tia_export_connection';
 
 function readSavedConnection(): string {
-  if (typeof window === 'undefined') return 'HMI_Connection_1';
+  if (typeof window === 'undefined') return '';
   try {
-    return window.localStorage.getItem(CONN_STORAGE_KEY) || 'HMI_Connection_1';
+    return window.localStorage.getItem(CONN_STORAGE_KEY) || '';
   } catch {
-    return 'HMI_Connection_1';
+    return '';
   }
 }
 
@@ -86,7 +86,7 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
     setIsBusy(true);
     try {
       await onExportXlsx({
-        connectionName: connectionName.trim() || 'HMI_Connection_1',
+        connectionName: connectionName.trim() || undefined,
         expandCount,
       });
     } finally {
@@ -153,13 +153,13 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
                       // Ignore storage error
                     }
                   }}
-                  placeholder="HMI_Connection_1"
+                  placeholder={lang === 'ru' ? 'Не указано' : 'Not set'}
                   className="w-full min-h-[32px] px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 />
                 <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-400">
                   {lang === 'ru'
-                    ? 'Подставляется тегам, у которых указан тег ПЛК'
-                    : 'Applies to tags that have a PLC tag'}
+                    ? 'Впишите имя точно как в проекте TIA (HMI → Connections), иначе TIA пропустит тип, цикл и комментарий. Пустое поле: теги станут внутренними, без адреса ПЛК'
+                    : 'Enter the name exactly as in the TIA project (HMI → Connections), otherwise TIA skips the type, cycle and comment. Empty: tags become internal, without a PLC address'}
                 </p>
               </div>
             )}
