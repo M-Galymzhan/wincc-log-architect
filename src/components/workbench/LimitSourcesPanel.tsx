@@ -19,7 +19,7 @@ export const LimitSourcesPanel: React.FC<{ lang: Language; activeTab: ActiveTab 
           <BookOpen className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
           <h2>{isRu ? 'Лимиты в расчёте и их источники' : 'Limits used in the calculation and their sources'}</h2>
         </summary>
-        <div className="px-4 sm:px-5 pb-4 overflow-x-auto">
+        <div className="px-4 sm:px-5 pb-4 relative overflow-x-auto">
           <table className="w-full text-left text-xs min-w-[620px]">
             <thead className="text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
               <tr>

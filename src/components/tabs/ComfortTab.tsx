@@ -1087,6 +1087,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                     <ExportTiaDropdown
                       lang={lang}
                       themeColor="amber"
+                      hasPlcTags={false}
                       onExportXlsx={async (opts?: TiaXlsxExportOptions) => {
                         const bytes = await generateTiaPortalAlarmXlsx(alarmTags, alarmLogs, {
                           ...opts,

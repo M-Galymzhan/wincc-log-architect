@@ -263,7 +263,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
               <span>1. WinCC Unified ({unifiedData.result.storageBackend === 'mssql' ? 'MS SQL Server' : 'SQLite'})</span>
             </h3>
 
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-xs text-left min-w-[520px]">
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   <tr>
@@ -315,7 +315,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
             </div>
 
             {unifiedData.result.logItems.length > 0 && (
-              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+              <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
                 <table className="w-full text-xs text-left min-w-[600px]">
                   <thead className="bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                     <tr>
@@ -356,7 +356,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
               <span>2. WinCC Comfort / RT Advanced (RDB / CSV)</span>
             </h3>
 
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-xs text-left min-w-[520px]">
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   <tr>
@@ -416,7 +416,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
               </table>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+            <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
               <table className="w-full text-xs text-left min-w-[600px]">
                 <thead className="bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                   <tr>
@@ -457,7 +457,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
               <span>3. WinCC Professional / V7-V8 (Microsoft SQL Server)</span>
             </h3>
 
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-xs text-left min-w-[520px]">
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   <tr>
@@ -509,7 +509,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
             <Package className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
             <span>{t.mlfbCardTitle}</span>
           </h3>
-          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
             <table className="w-full text-xs text-left min-w-[580px]">
               <thead className="bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                 <tr>
@@ -567,7 +567,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
             <Activity className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
             <span>{t.networkReportTitle}</span>
           </h3>
-          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
             <table className="w-full text-xs text-left min-w-[540px]">
               <thead className="bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                 <tr>

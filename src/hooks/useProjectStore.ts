@@ -25,6 +25,7 @@ import {
 import {
   CURRENT_SCHEMA_VERSION,
   createDefaultProjectState,
+  localizeStarterTexts,
   migrateProjectState,
 } from '../lib/projectDefaults';
 import { createHistory, projectReducer } from '../lib/projectHistory';
@@ -72,7 +73,7 @@ function loadStoredProject(lang: Language): ProjectState | null {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (!saved) return null;
     const { state, loaded } = migrateProjectState(JSON.parse(saved), lang);
-    return loaded ? state : null;
+    return loaded ? localizeStarterTexts(state, lang) : null;
   } catch (err) {
     console.error('LocalStorage load error:', err);
     return null;

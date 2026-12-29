@@ -4,7 +4,8 @@ import React from 'react';
 import { Language } from '../lib/types';
 import { translations } from '../lib/i18n';
 import { SOURCE_DOCUMENTS, SourceId } from '../lib/calculator/siemensLimits';
-import { HelpCircle, BookOpen, ExternalLink, Calculator } from 'lucide-react';
+import { SUPPORT_URL } from '../lib/version';
+import { HelpCircle, BookOpen, ExternalLink, Calculator, Coffee } from 'lucide-react';
 
 export interface RouteFaqItem {
   question: string;
@@ -180,6 +181,24 @@ export const SeoFaqSection: React.FC<SeoFaqSectionProps> = React.memo(
               </a>
             ))}
           </div>
+        </div>
+
+        <div className="pt-8 border-t border-slate-200 dark:border-slate-800 text-center">
+          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            {t.supportTitle}
+          </h3>
+          <p className="mt-2 mx-auto max-w-xl text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            {t.supportDesc}
+          </p>
+          <a
+            href={SUPPORT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-4 min-h-[44px] px-6 py-2.5 rounded-lg bg-[#C7372F] hover:bg-[#A92C25] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+          >
+            <Coffee className="w-5 h-5" aria-hidden="true" />
+            {t.supportBtn}
+          </a>
         </div>
       </section>
     );

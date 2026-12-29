@@ -61,6 +61,8 @@
 html {
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  /* The page must not jump sideways when a dialog hides the scrollbar */
+  scrollbar-gutter: stable;
   color-scheme: light;
 }
 

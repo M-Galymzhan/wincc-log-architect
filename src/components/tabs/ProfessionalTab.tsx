@@ -253,7 +253,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
         {
           key: 'cycle',
           header: lang === 'ru' ? 'Цикл (с)' : 'Cycle (s)',
-          widthClass: 'w-28',
+          widthClass: 'w-28 min-w-[108px]',
           render: (tag) => (
             <NumericInput
               compact
@@ -665,7 +665,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                   {lang === 'ru' ? 'Сегментация баз данных SQL Server' : 'SQL Server Archive Segmentation'}
                 </h2>
               </div>
-              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+              <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
                 <table className="w-full text-left text-xs min-w-[540px]">
                   <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
                     <tr>
@@ -856,6 +856,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                     <ExportTiaDropdown
                       lang={lang}
                       themeColor="amber"
+                      hasPlcTags={false}
                       onExportXlsx={async (opts?: TiaXlsxExportOptions) => {
                         const bytes = await generateTiaPortalAlarmXlsx(
                           alarmTags,

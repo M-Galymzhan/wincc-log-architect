@@ -110,6 +110,7 @@ def check_routes(browser) -> None:
                 if condition
             ]
             check(not problems, f"page {route}", "; ".join(problems))
+            check(page.locator('main a[href="https://ko-fi.com/glmm1"]').is_visible(), f"coffee button of {route}")
             check("Критично:" not in body and "Critical:" not in body, f"starter project of {route} has no critical remarks")
 
 
@@ -411,6 +412,78 @@ def check_theme(browser) -> None:
             open_page(page, f"/ru{section}")
             page.screenshot(path=ARTIFACT_DIR / f"light_{section[1:]}.png", full_page=True)
 
+    for theme in ("dark", "light"):
+        with scenario(browser, f"{theme} theme and language") as page:
+            open_page(page, "/ru/unified")
+            if theme == "light":
+                page.get_by_role("button", name="Светлая тема").click()
+            for name, path in (("EN", "**/en/unified"), ("RU", "**/ru/unified")):
+                page.get_by_role("link", name=name, exact=True).first.click()
+                page.wait_for_url(path)
+                page.wait_for_timeout(500)
+                is_dark = page.evaluate("document.documentElement.classList.contains('dark')")
+                check(is_dark == (theme == "dark"), f"{theme} theme stays after switching to {name}")
+            page.get_by_role("link", name="EN", exact=True).first.click()
+            page.wait_for_url("**/en/unified")
+            page.get_by_label("Tag description").first.wait_for()
+            check(
+                not CYRILLIC.search(page.get_by_label("Tag description").first.input_value()),
+                "starter descriptions follow the language",
+            )
+
+
+def check_layout(browser) -> None:
+    """Names must stay readable and pages must not scroll sideways at any width."""
+    for width in (360, 640, 768, 1024, 1180, 1280, 1366, 1536, 1920):
+        with scenario(browser, f"width {width}", viewport={"width": width, "height": 800}) as page:
+            views = [(section, False) for section in SECTIONS[1:]] + [(section, True) for section in SECTIONS[1:4]]
+            for section, alarms in views:
+                open_page(page, f"/ru{section}")
+                if alarms:
+                    page.get_by_role("button", name=re.compile("^Тревоги")).click()
+                problems = page.evaluate(
+                    """() => {
+                        const found = [];
+                        if (document.documentElement.scrollWidth > innerWidth) found.push('page scrolls sideways');
+                        const canvas = document.createElement('canvas').getContext('2d');
+                        document.querySelectorAll('main input[type=text], main select').forEach(el => {
+                            if (!el.offsetParent) return;
+                            const style = getComputedStyle(el);
+                            const text = el.tagName === 'SELECT' ? el.selectedOptions[0]?.text : el.value;
+                            canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+                            const room = el.getBoundingClientRect().width - 2 - parseFloat(style.paddingLeft)
+                                - parseFloat(style.paddingRight) - (el.tagName === 'SELECT' ? 18 : 0);
+                            const need = canvas.measureText(text || '').width;
+                            if (room < Math.min(need, 70) - 1) {
+                                const label = el.ariaLabel || el.labels?.[0]?.innerText || el.id;
+                                found.push(`${label}: "${text}" in ${Math.round(room)}px of ${Math.round(need)}px`);
+                            }
+                        });
+                        return [...new Set(found)];
+                    }"""
+                )
+                check(not problems, f"{width}px {section}{' alarms' if alarms else ''}", "; ".join(problems[:6]))
+
+
+def check_dialogs(browser) -> None:
+    with scenario(browser, "dialogs", viewport={"width": 1280, "height": 800}) as page:
+        open_page(page, "/ru/unified")
+        page.get_by_role("button", name="Очистить").first.click()
+        page.get_by_role("dialog").get_by_role("button", name="Очистить").click()
+        page.get_by_role("status").wait_for()
+        before = page.locator("h1").bounding_box()["x"]
+        page.get_by_role("button", name="Шпаргалка").click()
+        dialog = page.get_by_role("dialog")
+        dialog.wait_for()
+        page.wait_for_timeout(300)
+        check(page.locator("h1").bounding_box()["x"] == before, "page does not jump when a dialog opens")
+        toast = page.get_by_role("status").bounding_box()
+        covered = page.evaluate(
+            "([x, y]) => !document.elementFromPoint(x, y)?.closest('[role=status]')",
+            [toast["x"] + 20, toast["y"] + 20],
+        )
+        check(covered, "notification does not cover a dialog")
+
 
 def launch(playwright):
     custom = os.environ.get("E2E_BROWSER")
@@ -437,6 +510,8 @@ def main() -> None:
         check_offline,
         check_mobile,
         check_theme,
+        check_layout,
+        check_dialogs,
     ]
     wanted = sys.argv[1:]
     with sync_playwright() as playwright:

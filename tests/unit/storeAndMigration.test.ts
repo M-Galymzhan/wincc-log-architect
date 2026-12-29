@@ -5,6 +5,7 @@ import { calculateUnified } from '../../src/lib/calculator/unifiedEngine';
 import {
   CURRENT_SCHEMA_VERSION,
   createDefaultProjectState,
+  localizeStarterTexts,
   migrateProjectState,
 } from '../../src/lib/projectDefaults';
 import {
@@ -17,6 +18,23 @@ import {
 import type { UnifiedTag } from '../../src/lib/types';
 
 describe('migration and validation of stored projects', () => {
+  it('shows untouched starter descriptions in the language of the page', () => {
+    const russian = createDefaultProjectState('ru');
+    const english = createDefaultProjectState('en');
+    expect(localizeStarterTexts(russian, 'en')).toEqual(english);
+    expect(localizeStarterTexts(english, 'en')).toEqual(english);
+
+    const edited = {
+      ...russian,
+      unifiedTags: russian.unifiedTags.map((tag, i) =>
+        i === 0 ? { ...tag, description: 'Мой комментарий', cycleSec: 7 } : { ...tag, count: 3 }
+      ),
+    };
+    const { unifiedTags } = localizeStarterTexts(edited, 'en');
+    expect(unifiedTags[0]).toEqual(edited.unifiedTags[0]);
+    expect(unifiedTags[1]).toEqual({ ...english.unifiedTags[1], count: 3 });
+  });
+
   it('migrates legacy storage keys and fills missing fields', () => {
     const { state, loaded } = migrateProjectState(
       {

@@ -267,4 +267,23 @@ describe('TIA Portal round trip', () => {
       dataType: 'LReal',
     });
   });
+
+  it('gives a connection only to tags of the PLC', async () => {
+    const bytes = await generateTiaPortalXlsx(
+      'unified',
+      [
+        { ...tag, id: 'a', name: 'Internal', processTag: undefined, tia: undefined },
+        { ...tag, id: 'b', name: 'From_PLC', processTag: 'DB1.Value', tia: undefined },
+        { ...tag, id: 'c', name: 'Own', processTag: 'DB1.Other', tia: { Connection: 'PLC_2' } },
+      ],
+      'Trend_Logs',
+      undefined,
+      { connectionName: 'HMI_Connection_1' }
+    );
+    expect(readSheet(bytes, 'Hmi Tags').map((row) => [row.Name, row.Connection])).toEqual([
+      ['Internal', '<No Value>'],
+      ['From_PLC', 'HMI_Connection_1'],
+      ['Own', 'PLC_2'],
+    ]);
+  });
 });

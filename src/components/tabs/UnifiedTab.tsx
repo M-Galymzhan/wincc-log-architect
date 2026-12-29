@@ -1242,6 +1242,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                     <ExportTiaDropdown
                       lang={lang}
                       themeColor="amber"
+                      hasPlcTags={false}
                       onExportXlsx={handleExportAlarmXlsx}
                       onExportCsv={handleExportAlarmCsv}
                     />

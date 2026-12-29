@@ -121,7 +121,7 @@ export function escapeCsvCell(val: unknown): string {
 }
 
 export interface TiaXlsxExportOptions {
-  /** Used for tags that have no connection of their own. */
+  /** Used for PLC tags that have no connection of their own. Internal HMI tags never get one. */
   connectionName?: string;
   path?: string;
   expandCount?: boolean;
@@ -305,7 +305,7 @@ function hmiTagRow(params: {
   const { headers, tag, name, comment, platform, options } = params;
   const tia = tag.tia ?? {};
   const cells: Record<string, Cell> = { ...TIA_DEFAULT_CELLS };
-  if (options?.connectionName) cells.Connection = options.connectionName;
+  if (options?.connectionName && tag.processTag) cells.Connection = options.connectionName;
   if (options?.path) cells.Path = options.path;
   if (options?.accessMethod) cells['Access Method'] = options.accessMethod;
   if (options?.gmpRelevant) cells['Gmp relevant'] = 'True';

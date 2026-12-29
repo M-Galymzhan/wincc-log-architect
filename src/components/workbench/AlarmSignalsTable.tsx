@@ -48,16 +48,16 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
   ];
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-      <table className="w-full text-left text-xs min-w-[600px]">
+    <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+      <table className="w-full text-left text-xs min-w-[680px]">
         <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
           <tr>
             {headers.map((header) => (
-              <th key={header} scope="col" className="px-3 py-2.5 font-semibold">
+              <th key={header} scope="col" className="px-2 py-2.5 font-semibold">
                 {header}
               </th>
             ))}
-            <th scope="col" className="px-3 py-2.5">
+            <th scope="col" className="px-2 py-2.5">
               <span className="sr-only">{isRu ? 'Действия' : 'Actions'}</span>
             </th>
           </tr>
@@ -79,7 +79,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
               : alarmLogs?.[0]?.id;
             return (
               <tr key={alarm.id}>
-                <td className="px-3 py-2 min-w-[160px]">
+                <td className="px-2 py-2 min-w-[210px]">
                   <input
                     type="text"
                     value={alarm.name}
@@ -88,7 +88,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                     className="w-full min-h-[34px] px-2 py-1 font-mono text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
                   />
                 </td>
-                <td className="px-3 py-2 w-28">
+                <td className="px-2 py-2 w-28 min-w-[104px]">
                   <select
                     value={alarm.alarmClass || 'Alarm'}
                     aria-label={isRu ? 'Класс тревоги' : 'Alarm class'}
@@ -102,7 +102,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                     <option value="Event">Event</option>
                   </select>
                 </td>
-                <td className="px-3 py-2 w-28">
+                <td className="px-2 py-2 w-28 min-w-[92px]">
                   <NumericInput
                     compact
                     ariaLabel={isRu ? 'Событий в сутки' : 'Events per day'}
@@ -111,7 +111,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                     onChange={(val) => patch(alarm.id, { eventsPerDay: val })}
                   />
                 </td>
-                <td className="px-3 py-2 w-24">
+                <td className="px-2 py-2 w-24 min-w-[76px]">
                   <NumericInput
                     compact
                     ariaLabel={isRu ? 'Количество' : 'Quantity'}
@@ -122,7 +122,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                   />
                 </td>
                 {alarmLogs && (
-                  <td className="px-3 py-2 w-40">
+                  <td className="px-2 py-2 w-40 min-w-[124px]">
                     <select
                       value={logId ?? ''}
                       aria-label={isRu ? 'Журнал тревог' : 'Alarm log'}
@@ -140,7 +140,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                     </select>
                   </td>
                 )}
-                <td className="px-3 py-2 text-right">
+                <td className="px-2 py-2 text-right">
                   <button
                     type="button"
                     onClick={() => onDelete(alarm.id)}

@@ -3,7 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { ActiveTab, Language, Theme } from '../lib/types';
-import { APP_VERSION } from '../lib/version';
+import { APP_VERSION, SUPPORT_URL } from '../lib/version';
 import { translations } from '../lib/i18n';
 import {
   Sun,
@@ -15,6 +15,7 @@ import {
   Cpu,
   Layers,
   Undo2,
+  Coffee,
   Redo2,
   MoreHorizontal,
   RotateCcw,
@@ -126,6 +127,17 @@ export const Header: React.FC<HeaderProps> = React.memo(
                 className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] border border-[#00646E]/25 dark:border-[#22C4D6]/30 shrink-0"
               >
                 v{APP_VERSION}
+              </a>
+              <a
+                href={SUPPORT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t.supportHint}
+                aria-label={t.supportHint}
+                className="hidden xl:inline-flex min-h-[28px] px-2 items-center gap-1 rounded text-[11px] font-semibold text-[#B4302A] dark:text-[#FF8A87] bg-[#C7372F]/10 hover:bg-[#C7372F]/20 border border-[#C7372F]/30 transition-colors shrink-0"
+              >
+                <Coffee className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'ru' ? 'Кофе' : 'Coffee'}</span>
               </a>
             </div>
 
@@ -414,6 +426,17 @@ export const Header: React.FC<HeaderProps> = React.memo(
                       </button>
                     </div>
                     <div className="border-t border-slate-200 dark:border-slate-800 my-1" />
+                    <a
+                      href={SUPPORT_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      role="menuitem"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="w-full min-h-[40px] px-2.5 py-1.5 rounded-md font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2"
+                    >
+                      <Coffee className="w-4 h-4 text-[#B4302A] dark:text-[#FF8A87]" aria-hidden="true" />
+                      <span>{t.supportBtn}</span>
+                    </a>
                     <button
                       type="button"
                       role="menuitem"

@@ -18,8 +18,8 @@ interface WorkbenchLayoutProps {
 
 /**
  * Swiss/CAD asymmetric two-column layout:
- * - Desktop (>= 1024px): Configuration & tables on left; sticky 380-410px KPI & SVG chart rail on right.
- * - Mobile (< 1024px): Full-width configuration + compact sticky bottom bar expanding into full KPI drawer.
+ * - Desktop (>= 1280px): Configuration & tables on left; sticky 360-410px KPI & SVG chart rail on right.
+ * - Smaller screens: Full-width configuration + compact sticky bottom bar expanding into full KPI drawer.
  */
 export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
   lang,
@@ -35,19 +35,19 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
 
   return (
     <>
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] xl:grid-cols-[minmax(0,1fr)_410px] gap-6 items-start pb-20 lg:pb-0">
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] min-[1400px]:grid-cols-[minmax(0,1fr)_410px] gap-6 items-start pb-20 xl:pb-0">
         <div className="min-w-0 space-y-5">{children}</div>
 
         <aside
           aria-label={lang === 'ru' ? 'Итоговые результаты расчета' : 'Live calculation summary'}
-          className="hidden lg:block sticky top-[76px] space-y-4 max-h-[calc(100vh-92px)] overflow-y-auto pr-0.5"
+          className="hidden xl:block sticky top-[76px] space-y-4 max-h-[calc(100vh-92px)] overflow-y-auto pr-0.5"
         >
           {kpiRail}
         </aside>
       </div>
 
-      {/* Mobile sticky bottom KPI bar (< 1024px) */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-[#111827] border-t border-slate-300 dark:border-slate-700 px-3 py-2 shadow-lg no-print">
+      {/* Mobile sticky bottom KPI bar (< 1280px) */}
+      <div className="xl:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-[#111827] border-t border-slate-300 dark:border-slate-700 px-3 py-2 shadow-lg no-print">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <div className="min-w-0">

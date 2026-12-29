@@ -134,7 +134,7 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
       });
       items.push({
         label: `[${log.name}] Segment time period`,
-        value: `${segTimeStr} (${formatSegmentHuman(log.segmentHours, lang)})`,
+        value: `${segTimeStr} · ${formatSegmentHuman(log.segmentHours, lang)}`,
         copy: segTimeStr,
         tip: t.cheatTipSegmentPeriod,
       });

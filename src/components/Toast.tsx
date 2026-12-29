@@ -95,7 +95,7 @@ export const Toast: React.FC<ToastProps> = ({ toasts, ...rest }) => {
     <div
       aria-live="polite"
       aria-atomic="false"
-      className="fixed bottom-20 lg:bottom-6 inset-x-4 sm:left-auto sm:right-6 sm:w-96 z-50 flex flex-col gap-2 pointer-events-none no-print"
+      className="fixed bottom-20 xl:bottom-6 inset-x-4 sm:left-auto sm:right-6 sm:w-96 z-40 flex flex-col gap-2 pointer-events-none no-print"
     >
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} {...rest} />

@@ -376,7 +376,7 @@ export function TagDataTable<T extends { id: string }>({
 
       {/* Table Surface */}
       <div
-        className={`rounded-lg border border-slate-200 dark:border-slate-800 overflow-x-auto bg-white dark:bg-[#111827] ${
+        className={`rounded-lg border border-slate-200 dark:border-slate-800 relative overflow-x-auto bg-white dark:bg-[#111827] ${
           isVirtualized ? 'max-h-[520px] overflow-y-auto' : ''
         }`}
         ref={containerRef}

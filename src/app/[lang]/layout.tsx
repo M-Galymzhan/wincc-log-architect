@@ -5,8 +5,10 @@ import '@fontsource-variable/inter/wght.css';
 import '@fontsource-variable/jetbrains-mono/wght.css';
 import '../globals.css';
 import { OfflineSupport } from '../../components/OfflineSupport';
+import { ThemeKeeper } from '../../components/ThemeKeeper';
 import { ProjectProvider } from '../../hooks/useProjectStore';
 import { SITE_URL } from '../../lib/routeSeo';
+import { THEME_INIT_SCRIPT } from '../../lib/theme';
 
 /** Only /ru and /en exist; any other first segment is a 404 decided by the router. */
 export const dynamicParams = false;
@@ -68,8 +70,6 @@ export const metadata: Metadata = {
   },
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('wincc_theme');var d=t?t==='dark':true;document.documentElement.classList.toggle('dark',d);}catch(e){}})();`;
-
 /** Root layout: it sits under [lang] so that the served HTML already carries the right language. */
 export default async function RootLayout({
   children,
@@ -87,6 +87,7 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="antialiased min-h-screen">
+        <ThemeKeeper lang={lang} />
         <ProjectProvider initialLang={lang}>{children}</ProjectProvider>
         <OfflineSupport />
       </body>

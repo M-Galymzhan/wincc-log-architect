@@ -446,3 +446,24 @@ export function migrateProjectState(
     },
   };
 }
+
+/**
+ * The starter project is stored with descriptions in the language it was created in. Descriptions
+ * the user has not touched follow the language of the page; everything else stays as it is.
+ */
+export function localizeStarterTexts(state: ProjectState, lang: Language): ProjectState {
+  const own = createDefaultProjectState(lang);
+  const other = createDefaultProjectState(lang === 'ru' ? 'en' : 'ru');
+  const translate = <T extends { id: string; description: string }>(tags: T[], from: T[], to: T[]): T[] =>
+    tags.map((tag) => {
+      const index = from.findIndex((item) => item.id === tag.id && item.description === tag.description);
+      return index < 0 ? tag : { ...tag, description: to[index].description };
+    });
+  return {
+    ...state,
+    unifiedTags: translate(state.unifiedTags, other.unifiedTags, own.unifiedTags),
+    comfortTags: translate(state.comfortTags, other.comfortTags, own.comfortTags),
+    proTags: translate(state.proTags, other.proTags, own.proTags),
+    masterTags: translate(state.masterTags, other.masterTags, own.masterTags),
+  };
+}

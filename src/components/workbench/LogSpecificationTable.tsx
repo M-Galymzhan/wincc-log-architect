@@ -84,7 +84,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
           </span>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+        <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-xs min-w-[680px]">
             <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
               <tr>
@@ -206,7 +206,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                       <div className="text-slate-900 dark:text-slate-100">
                         {formatTiaTimeSpan(item.segmentHours)}{' '}
                         <span className="text-slate-600 dark:text-slate-400 font-sans">
-                          ({formatSegmentHuman(item.segmentHours, lang)})
+                          · {formatSegmentHuman(item.segmentHours, lang)}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-600 dark:text-slate-400">
@@ -338,7 +338,7 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
           </span>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+        <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-xs min-w-[660px]">
             <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
               <tr>

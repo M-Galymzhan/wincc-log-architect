@@ -344,7 +344,7 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
                 )}
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+              <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-100 dark:bg-[#0D1524] text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                     <tr>

@@ -167,6 +167,10 @@ export interface TranslationDictionary {
   methodologyHeading: string;
   methodologyIntro: string;
   siosRefTitle: string;
+  supportTitle: string;
+  supportDesc: string;
+  supportBtn: string;
+  supportHint: string;
 
   formulaSqliteTitle: string;
   formulaSqliteMath: string;
@@ -353,6 +357,10 @@ export const translations: Record<Language, TranslationDictionary> = {
     methodologyHeading: 'Расчётные формулы и ограничения',
     methodologyIntro: 'Лимиты и размеры записей взяты из документации Siemens, пороги тревог из ISA-18.2. Там, где Siemens не публикует число, стоит инженерная оценка: это отмечено в таблице источников.',
     siosRefTitle: 'Документация Siemens и стандарты',
+    supportTitle: 'Поддержать проект',
+    supportDesc: 'Если калькулятор сэкономил вам время при проектировании или пусконаладке, угостите автора кофе. Это помогает развивать инструмент.',
+    supportBtn: 'Угостить меня кофе',
+    supportHint: 'Угостить автора кофе (Ko-fi)',
 
     formulaSqliteTitle: 'Сегмент SQLite WAL (шаг 4 МБ)',
     formulaSqliteMath: 'Segment = CEIL((Daily_MB * Hours / 24 * Headroom + 0.5 MB) / 4 MB) * 4 MB',
@@ -537,6 +545,10 @@ export const translations: Record<Language, TranslationDictionary> = {
     methodologyHeading: 'Calculation Formulas & Limits',
     methodologyIntro: 'Limits and entry sizes come from the Siemens documentation, alarm thresholds from ISA-18.2. Where Siemens publishes no figure, an engineering estimate is used and marked in the table of sources.',
     siosRefTitle: 'Siemens documentation and standards',
+    supportTitle: 'Support the project',
+    supportDesc: 'If this calculator saved you time on a design or commissioning job, buy the author a coffee. It helps to keep the tool growing.',
+    supportBtn: 'Buy me a coffee',
+    supportHint: 'Buy the author a coffee (Ko-fi)',
 
     formulaSqliteTitle: 'SQLite WAL Segment (4 MB Step)',
     formulaSqliteMath: 'Segment = CEIL((Daily_MB * Hours / 24 * Headroom + 0.5 MB) / 4 MB) * 4 MB',

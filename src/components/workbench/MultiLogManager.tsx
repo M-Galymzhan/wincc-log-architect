@@ -139,7 +139,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
 
               return (
                 <div key={log.id} className="p-3 space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_104px_156px_auto] gap-2.5 items-end">
+                  <div className="grid grid-cols-1 md:grid-cols-[auto_minmax(0,1.2fr)_104px_156px_auto] gap-2.5 items-end">
                     <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
                       <input
                         type="checkbox"
@@ -293,7 +293,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
 
                 return (
                   <div key={log.id} className="p-3 space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_96px_96px_156px_auto] gap-2.5 items-end">
+                    <div className="grid grid-cols-1 md:grid-cols-[auto_minmax(0,1fr)_96px_96px_156px_auto] gap-2.5 items-end">
                       <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
                         <input
                           type="checkbox"
@@ -607,7 +607,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
 
               return (
                 <div key={log.id} className="p-3 space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_120px_100px_110px_auto] gap-2.5 items-end">
+                  <div className="grid grid-cols-1 md:grid-cols-[auto_minmax(0,1.2fr)_120px_100px_110px_auto] gap-2.5 items-end">
                     <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
                       <input
                         type="checkbox"
@@ -788,7 +788,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
 
                 return (
                   <div key={log.id} className="p-3 space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1.2fr)_105px_110px_96px_auto] gap-2.5 items-end">
+                    <div className="grid grid-cols-1 md:grid-cols-[auto_minmax(0,1.2fr)_105px_110px_96px_auto] gap-2.5 items-end">
                       <label className="inline-flex items-center gap-2 min-h-[38px] cursor-pointer">
                         <input
                           type="checkbox"

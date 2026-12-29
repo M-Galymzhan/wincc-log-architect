@@ -3,8 +3,9 @@
 import React, { useMemo, useState, useCallback, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { ActiveTab, Language, MasterLoggingTag, ProjectState, Theme } from '../lib/types';
+import { ActiveTab, Language, MasterLoggingTag, ProjectState } from '../lib/types';
 import { useProjectStore } from '../hooks/useProjectStore';
+import { chooseTheme, getServerThemeSnapshot, getThemeSnapshot, subscribeTheme } from '../lib/theme';
 import { APP_VERSION } from '../lib/version';
 import { LimitSourcesPanel } from './workbench/LimitSourcesPanel';
 import { calculateUnified } from '../lib/calculator/unifiedEngine';
@@ -66,26 +67,6 @@ const IndustryPresetsModal = dynamic(() =>
   import('./IndustryPresetsModal').then((m) => m.IndustryPresetsModal)
 );
 
-const THEME_EVENT = 'wincc-theme-change';
-
-function subscribeTheme(cb: () => void) {
-  window.addEventListener(THEME_EVENT, cb);
-  window.addEventListener('storage', cb);
-  return () => {
-    window.removeEventListener(THEME_EVENT, cb);
-    window.removeEventListener('storage', cb);
-  };
-}
-
-function getThemeSnapshot(): Theme {
-  if (typeof document === 'undefined') return 'dark';
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
-}
-
-function getServerThemeSnapshot(): Theme {
-  return 'dark';
-}
-
 interface WorkbenchAppProps {
   lang: Language;
   activeTab: ActiveTab;
@@ -137,14 +118,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
   const handleToggleTheme = useCallback(() => {
-    const next: Theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
-    document.documentElement.classList.toggle('dark', next === 'dark');
-    try {
-      window.localStorage.setItem('wincc_theme', next);
-    } catch {
-      // Ignore storage errors
-    }
-    window.dispatchEvent(new Event(THEME_EVENT));
+    chooseTheme(getThemeSnapshot() === 'dark' ? 'light' : 'dark');
   }, []);
 
   const unifiedResult = useMemo(
