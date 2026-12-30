@@ -98,7 +98,7 @@ export const SelectDataLogModal: React.FC<SelectDataLogModalProps> = ({
               <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {t.selectDataLogKeepConfig}
               </span>
-              <span className="text-[11px] px-2 py-0.5 rounded bg-[#E6F4F5] dark:bg-[#00646E]/40 text-[#00646E] dark:text-[#22C4D6] font-medium">
+              <span className="text-xs px-2 py-0.5 rounded bg-[#E6F4F5] dark:bg-[#00646E]/40 text-[#00646E] dark:text-[#22C4D6] font-medium">
                 {lang === 'ru' ? 'По умолчанию' : 'Recommended'}
               </span>
             </div>
@@ -137,7 +137,7 @@ export const SelectDataLogModal: React.FC<SelectDataLogModalProps> = ({
                   {log.name}
                 </span>
               </div>
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 shrink-0">
                 {log.id}
               </span>
             </label>

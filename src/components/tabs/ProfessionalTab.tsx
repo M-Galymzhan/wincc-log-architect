@@ -319,7 +319,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             const isFast = isProFastTag(tag);
             return (
               <span
-                className={`inline-block px-2 py-0.5 rounded font-mono text-[11px] font-semibold ${
+                className={`inline-block px-2 py-0.5 rounded font-mono text-xs font-semibold ${
                   isFast
                     ? 'bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6]'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
@@ -346,7 +346,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                   {formatCompactSize(m.totalMb, lang)}
                 </div>
-                <div className="text-[10px] text-slate-600 dark:text-slate-400">
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">
                   {formatRate(m.ratePerSec)}{' '}
                   {lang === 'ru' ? 'зап/с' : 'rec/s'}
                 </div>
@@ -603,7 +603,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                       key={p.days}
                       type="button"
                       onClick={() => setConfig((prev) => ({ ...prev, retentionDays: p.days }))}
-                      className={`min-h-[24px] px-1.5 py-0.5 rounded border text-[10px] font-mono num-tabular cursor-pointer ${
+                      className={`min-h-[24px] px-1.5 py-0.5 rounded border text-[11px] font-mono num-tabular cursor-pointer ${
                         config.retentionDays === p.days
                           ? 'bg-[#00646E] text-white border-[#00646E]'
                           : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -662,7 +662,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                   )}
                 </div>
                 {config.includeAlarmLogging && alarmTags.length > 0 && (
-                  <p className="text-[11px] font-mono num-tabular text-amber-800 dark:text-amber-300">
+                  <p className="text-xs font-mono num-tabular text-amber-800 dark:text-amber-300">
                     {lang === 'ru'
                       ? `Активна таблица тревог (${alarmTags.length}): ${(alarmTableEvPerDay / 24).toFixed(1)} соб/ч (${alarmTableEvPerDay.toLocaleString()} /сут)`
                       : `Detailed alarm table active (${alarmTags.length}): ${(alarmTableEvPerDay / 24).toFixed(1)} ev/h (${alarmTableEvPerDay.toLocaleString()} /d)`}
@@ -983,7 +983,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                               )}
                             </button>
                           </td>
-                          <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400 max-w-[220px]">
+                          <td className="px-3 py-2 text-xs text-slate-600 dark:text-slate-400 max-w-[220px]">
                             <button
                               type="button"
                               onClick={() => handleCopyValue(`${arch.id}-path`, arch.path)}

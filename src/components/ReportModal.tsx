@@ -343,6 +343,11 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                         <td className="p-2 font-semibold text-[#00646E] dark:text-[#22C4D6]">{formatCompactSize(item.sqliteSegmentMb, lang)}</td>
                         <td className="p-2 text-right font-semibold">
                           {formatCompactSize(item.totalLogMb, lang)}
+                          {item.tiaMaxLogMb !== undefined && (
+                            <div className="text-xs font-normal">
+                              {lang === 'ru' ? 'предел в TIA' : 'limit in TIA'}: {formatCompactSize(item.tiaMaxLogMb, lang)}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -639,7 +644,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                 : 'Limits come from Siemens and Microsoft documentation. Flash endurance, smoothing share, RDB/CSV record size, LDF and IOPS are engineering estimates. The full list of sources is on the website.'}
             </span>
           </div>
-          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+          <span className="font-mono text-xs text-slate-600 dark:text-slate-400">
             wincc-log-architect.vercel.app (v{APP_VERSION})
           </span>
         </footer>

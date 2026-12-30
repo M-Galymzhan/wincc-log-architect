@@ -18,7 +18,7 @@
 ## Проверка и выпуск
 - Перед коммитом: `npm run check` (линтер, типы, тесты, сборка). Проверки в браузере: `scripts/e2e_audit.py`.
 - Номер версии менять сразу в `src/lib/version.ts`, `package.json`, `package-lock.json` (два места), `README.md`, `public/llms.txt`, `public/llms-full.txt`: совпадение проверяет тест.
-- Новую страницу добавлять в `src/app/sitemap.ts` и `public/sw.js`.
+- Новую страницу добавлять в `src/app/sitemap.ts` и `public/sw.js`, статью в `src/lib/articles.ts` (карта сайта и ссылки берутся оттуда), `public/sw.js`, `next.config.ts` и `public/llms.txt`: совпадение проверяет тест.
 
 ## Решения, которые не менять без причины
 - Все лимиты лежат в `src/lib/calculator/siemensLimits.ts`, у каждого источник или пометка `estimate`. Числа по движкам не разбрасывать.

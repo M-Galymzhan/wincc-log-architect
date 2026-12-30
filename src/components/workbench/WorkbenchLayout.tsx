@@ -51,7 +51,7 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+              <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
                 {mobileSummaryPrimaryLabel}
               </div>
               <div className="text-sm font-bold font-mono num-tabular text-slate-900 dark:text-white truncate">
@@ -60,7 +60,7 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
             </div>
             <div className="h-7 w-px bg-slate-200 dark:bg-slate-700 shrink-0" aria-hidden="true" />
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+              <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
                 {mobileSummarySecondaryLabel}
               </div>
               <div className="text-sm font-bold font-mono num-tabular text-[#00646E] dark:text-[#22C4D6] truncate">

@@ -113,7 +113,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
           htmlFor={inputId}
           className={
             compact
-              ? 'text-[11px] text-slate-600 dark:text-slate-400'
+              ? 'text-xs text-slate-600 dark:text-slate-400'
               : 'text-xs font-medium text-slate-700 dark:text-slate-300'
           }
         >

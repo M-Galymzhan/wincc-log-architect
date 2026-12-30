@@ -356,7 +356,7 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
                   <div className="text-xs font-mono num-tabular font-semibold text-[#00646E] dark:text-[#22C4D6] mt-0.5 break-all">
                     {item.value}
                   </div>
-                  <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                  <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                     {item.tip}
                   </div>
                 </div>
@@ -421,7 +421,7 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
                         <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                           {rule.title}
                         </span>
-                        <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                           {rule.badge}
                         </span>
                       </div>

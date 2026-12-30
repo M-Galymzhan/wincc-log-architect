@@ -92,7 +92,7 @@ export const IndustryPresetsModal: React.FC<IndustryPresetsModalProps> = ({
             </div>
 
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+              <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
                 {preset.enableAudit
                   ? lang === 'ru'
                     ? 'Включает Audit Trail (GMP)'

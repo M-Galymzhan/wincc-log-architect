@@ -23,7 +23,8 @@ BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:3000")
 ARTIFACT_DIR = Path(os.environ.get("E2E_ARTIFACT_DIR", ".e2e-screenshots"))
 SECTIONS = ["", "/unified", "/comfort", "/professional", "/master-tags"]
 ARTICLE = "/wincc-log-retention"
-ROUTES = [f"/{lang}{section}" for lang in ("ru", "en") for section in [*SECTIONS, ARTICLE]]
+ARTICLES = [ARTICLE, "/unified-sd-card-full"]
+ROUTES = [f"/{lang}{section}" for lang in ("ru", "en") for section in [*SECTIONS, *ARTICLES]]
 CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 
 failures: list[str] = []
@@ -68,13 +69,18 @@ def undo(page: Page, redo: bool = False) -> None:
     page.wait_for_timeout(120)
 
 
+def project_menu(page: Page, item: str) -> None:
+    page.get_by_role("button", name="Проект", exact=True).click()
+    page.get_by_role("menuitem", name=item).click()
+
+
 def first_name(page: Page):
     return page.get_by_label("Имя тега", exact=True).first
 
 
 def check_static(browser) -> None:
     request = browser.new_context().request
-    for source in ["/", *SECTIONS[1:], ARTICLE]:
+    for source in ["/", *SECTIONS[1:], *ARTICLES]:
         response = request.get(f"{BASE_URL}{source}", max_redirects=0)
         target = f"/ru{source if source != '/' else ''}"
         location = response.headers.get("location", "")
@@ -171,13 +177,13 @@ def check_robustness(browser) -> None:
         open_page(page, "/ru/unified")
         damaged = {"unifiedTags": [None, {"count": "x"}], "unifiedConfig": {"dataLogs": [None], "retentionDays": "y"}, "comfortTags": 5}
         with page.expect_file_chooser() as chooser:
-            page.locator('button[aria-label="Загрузить проект (JSON)"]').first.click()
+            project_menu(page, "Загрузить проект (JSON)")
         chooser.value.set_files({"name": "bad.json", "mimeType": "application/json", "buffer": json.dumps(damaged).encode()})
         page.get_by_text("Проект загружен из JSON").wait_for()
         check(page.locator("h1").count() == 1 and "NaN" not in rail(page), "damaged project file does not break the page")
 
         with page.expect_download():
-            page.locator('button[aria-label="Сохранить проект (JSON)"]').first.click()
+            project_menu(page, "Сохранить проект (JSON)")
         page.wait_for_timeout(200)
         check(page.get_by_text("Проект сохранён в JSON").count() == 1, "one toast for the JSON export")
 
@@ -427,6 +433,30 @@ def check_plan(browser) -> None:
         check("весь срок не сохранят" in dialog.inner_text() and "Предел мал" in dialog.inner_text(), "limit that is too small is reported")
         dialog.get_by_role("button", name="Подставить расчётные").click()
         check("Предел мал" not in dialog.inner_text(), "calculated sizes are accepted")
+        dialog.locator("input").first.fill("40000")
+        dialog.get_by_role("button", name="Сохранить в проект").click()
+        check("Он может заполниться" in rail(page), "saved limits give a warning", rail(page)[:300])
+        for width in (360, 768, 1024, 1280, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            cut = page.evaluate(
+                "[...document.querySelectorAll('nav a [data-tab-name]')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.innerText)"
+            )
+            check(not cut, f"tab names with a warning fit {width}px", "; ".join(cut))
+        page.wait_for_timeout(1200)
+        page.reload(wait_until="networkidle")
+        page.get_by_role("button", name="Проверить, заполнится ли носитель").click()
+        dialog = page.get_by_role("dialog")
+        check(dialog.locator("input").first.input_value() == "40000", "limits survive a reload")
+        dialog.get_by_role("button", name="Убрать пределы").click()
+        check("Он может заполниться" not in rail(page), "limits can be removed")
+
+        entry = page.get_by_text("Одна тревога займёт около")
+        check("360" in entry.inner_text(), "alarm size without settings")
+        page.locator("#alarm-text-chars").fill("100")
+        page.locator("#alarm-languages").fill("3")
+        page.get_by_label("Тексты на кириллице").check()
+        page.wait_for_timeout(200)
+        check("900" in entry.inner_text(), "alarm size follows text and languages", entry.inner_text())
 
     with scenario(browser, "plan comfort") as page:
         open_page(page, "/en/comfort")
@@ -672,19 +702,19 @@ def check_layout(browser) -> None:
 def check_article(browser) -> None:
     for width in (360, 768, 1440):
         with scenario(browser, f"article {width}", viewport={"width": width, "height": 800}) as page:
-            for lang in ("ru", "en"):
-                open_page(page, f"/{lang}{ARTICLE}")
+            for lang, article in [(lang, article) for lang in ("ru", "en") for article in ARTICLES]:
+                open_page(page, f"/{lang}{article}")
                 check(
                     not page.evaluate("document.documentElement.scrollWidth > innerWidth"),
-                    f"article {lang} {width}px does not scroll sideways",
+                    f"{article} {lang} {width}px does not scroll sideways",
                 )
                 cut = page.evaluate(
                     "[...document.querySelectorAll('article [role=region], article pre')]"
                     ".filter(e => e.scrollWidth > e.clientWidth).map(e => e.ariaLabel || e.textContent.slice(0, 30))"
                 )
-                check(not cut, f"article {lang} {width}px tables fit the screen", "; ".join(cut))
+                check(not cut, f"{article} {lang} {width}px tables fit the screen", "; ".join(cut))
                 text = page.locator("main").inner_text()
-                check(not re.search(r"\*\*|`|\]\(", text), f"article {lang} {width}px has no raw markup")
+                check(not re.search(r"\*\*|`|\]\(", text), f"{article} {lang} {width}px has no raw markup")
     with scenario(browser, "article links") as page:
         open_page(page, "/ru/comfort")
         page.locator(f'main a[href="/ru{ARTICLE}"]').click()

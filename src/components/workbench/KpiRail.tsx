@@ -95,7 +95,7 @@ export const KpiStatGrid: React.FC<{ items: KpiStatItem[] }> = React.memo(({ ite
           key={idx}
           className="workbench-panel px-3 py-2.5 flex flex-col justify-between min-w-0"
         >
-          <span className="text-[11px] text-slate-600 dark:text-slate-400 leading-tight">
+          <span className="text-xs text-slate-600 dark:text-slate-400 leading-tight">
             {item.label}
           </span>
           <span className={`mt-1 text-sm font-bold font-mono num-tabular truncate ${toneClass}`}>

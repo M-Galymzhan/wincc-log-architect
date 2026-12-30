@@ -7,7 +7,7 @@ const CACHE_PREFIX = 'wincc-log-architect-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 
 const PAGES = ['ru', 'en'].flatMap((lang) =>
-  ['', '/unified', '/comfort', '/professional', '/master-tags', '/wincc-log-retention'].map((path) => `/${lang}${path}`)
+  ['', '/unified', '/comfort', '/professional', '/master-tags', '/wincc-log-retention', '/unified-sd-card-full'].map((path) => `/${lang}${path}`)
 );
 const FILES = [
   '/manifest.webmanifest',

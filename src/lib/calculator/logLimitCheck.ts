@@ -1,4 +1,5 @@
 import type { CalculatedLogItem } from '../types';
+import { TIA_DEFAULT_MAX_LOG_MB } from './siemensLimits';
 
 const MB = 1024 * 1024;
 
@@ -15,6 +16,8 @@ export interface LogLimitRow {
   name: string;
   category: CalculatedLogItem['category'];
   limitMb: number;
+  /** The limit was entered by the user and is not the value of a new log. */
+  isSet: boolean;
   /** Size of the log for its retention, as the calculator sizes it. */
   neededMb: number;
   retentionDays: number;
@@ -37,19 +40,17 @@ export interface LogLimitCheck {
 }
 
 /**
- * Checks the "Maximum log size" values set in TIA Portal against the medium. Logs without
- * entries are left out: they do not grow.
+ * Checks the "Maximum log size" values set in TIA Portal against the medium. A log without a value
+ * counts with the size TIA Portal gives a new log. Logs without entries are left out: they do not grow.
  */
 export function checkLogLimits(
   logItems: CalculatedLogItem[],
-  limits: Record<string, number>,
-  defaultLimitMb: number,
   storageSizeGb: number
 ): LogLimitCheck {
   const rows = logItems
     .filter((log) => log.enabled && log.entriesPerDay > 0)
     .map((log): LogLimitRow => {
-      const limitMb = Math.max(1, limits[log.id] ?? defaultLimitMb);
+      const limitMb = Math.max(1, log.tiaMaxLogMb ?? TIA_DEFAULT_MAX_LOG_MB);
       const neededMb = Math.ceil(log.totalLogMb);
       const tooSmall = limitMb < neededMb;
       return {
@@ -57,6 +58,7 @@ export function checkLogLimits(
         name: log.name,
         category: log.category,
         limitMb,
+        isSet: log.tiaMaxLogMb !== undefined,
         neededMb,
         retentionDays: log.retentionDays,
         keptDays: tooSmall ? (log.retentionDays * limitMb) / neededMb : log.retentionDays,

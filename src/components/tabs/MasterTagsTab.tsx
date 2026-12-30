@@ -277,7 +277,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
               <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">
                 {tag.name}
               </div>
-              <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+              <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
                 {tag.description || tag.processTag}
               </div>
             </div>
@@ -318,7 +318,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                   onChange={(val) => handleUpdateTag(tag.id, { cycleSec: val })}
                 />
               ) : (
-                <div className="font-mono text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                <div className="font-mono text-xs font-medium text-slate-700 dark:text-slate-300">
                   {tag.loggingMode === 'ondemand'
                     ? lang === 'ru'
                       ? 'По триггеру'
@@ -327,7 +327,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                 </div>
               )}
               {tag.loggingMode === 'cyclic' && tag.cycleFactor && tag.cycleFactor > 1 && (
-                <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                   x{tag.cycleFactor}
                 </div>
               )}
@@ -381,7 +381,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                             : 'None'}
                 </div>
                 {pct > 0 && (
-                  <div className="text-[11px] font-mono num-tabular text-emerald-700 dark:text-emerald-400">
+                  <div className="text-xs font-mono num-tabular text-emerald-700 dark:text-emerald-400">
                     -{pct}%
                   </div>
                 )}
@@ -395,7 +395,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           widthClass: 'w-32',
           render: (tag) => {
             return (
-              <div className="flex items-center gap-1 font-mono text-[10px] font-semibold">
+              <div className="flex items-center gap-1 font-mono text-[11px] font-semibold">
                 {(['unified', 'comfort', 'professional'] as const).map((platform) => {
                   const compat = checkTagCompatibility(tag, platform);
                   const isFull = compat.status === 'full';
@@ -958,7 +958,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                       }
                     />
                   </div>
-                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                     {lang === 'ru'
                       ? `0 отключает интервал. В журнал попадёт около ${formatRate(masterLoggingRate(editingTag))} зап/с на тег. Доля после сглаживания принята как оценка: точная зависит от шума сигнала.`
                       : `0 disables the interval. About ${formatRate(masterLoggingRate(editingTag))} rec/s per tag reach the log. The share left after smoothing is an estimate and depends on signal noise.`}
@@ -1075,7 +1075,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                       }
                     />
                   </div>
-                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                     {lang === 'ru'
                       ? 'Агрегация меняет записываемое значение, а не число записей: оно зависит от цикла. Чтобы журнал стал меньше, увеличьте цикл агрегированного тега.'
                       : 'Aggregation changes the logged value, not the number of records: that depends on the cycle. Use a longer cycle for the aggregated tag to make the log smaller.'}

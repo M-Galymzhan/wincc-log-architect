@@ -572,7 +572,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {formatCompactSize(m.totalMb, lang)}
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="text-xs text-slate-600 dark:text-slate-400">
                   {formatRate(m.ratePerSec)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
                 </div>
               </div>
@@ -659,7 +659,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           <div className="workbench-panel p-2.5 flex items-center justify-between gap-2">
             <label
               htmlFor="comfort-kpi-focus"
-              className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 shrink-0"
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0"
             >
               {lang === 'ru' ? 'Фокус KPI:' : 'KPI focus:'}
             </label>
@@ -731,9 +731,9 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
 
             {activeLogItems.length > 0 && (
               <div className="workbench-panel p-3 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                   <span>{lang === 'ru' ? 'Разбивка по журналам' : 'Per-Log Summary'}</span>
-                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                  <span className="font-mono whitespace-nowrap text-slate-500 dark:text-slate-400">
                     {lang === 'ru' ? 'Файлов / Всего' : 'Files / Total'}
                   </span>
                 </div>
@@ -948,7 +948,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                       key={p.days}
                       type="button"
                       onClick={() => setConfig((prev) => ({ ...prev, retentionDays: p.days }))}
-                      className={`min-h-[26px] px-2 py-0.5 rounded text-[11px] font-mono num-tabular border cursor-pointer ${
+                      className={`min-h-[26px] px-2 py-0.5 rounded text-xs font-mono num-tabular border cursor-pointer ${
                         config.retentionDays === p.days
                           ? 'border-[#00646E] bg-[#00646E] text-white'
                           : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'

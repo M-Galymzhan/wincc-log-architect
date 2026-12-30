@@ -375,7 +375,7 @@ export function TagDataTable<T extends { id: string }>({
             : `Showing ${filteredItems.length} of ${items.length} rows`}
         </span>
         {isVirtualized && (
-          <span className="font-mono text-[11px] text-[#00646E] dark:text-[#22C4D6]">
+          <span className="font-mono text-xs text-[#00646E] dark:text-[#22C4D6]">
             {lang === 'ru' ? 'Виртуализация активна' : 'Windowed rendering active'}
           </span>
         )}

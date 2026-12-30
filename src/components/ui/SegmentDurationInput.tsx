@@ -96,12 +96,12 @@ export const SegmentDurationInput: React.FC<SegmentDurationInputProps> = ({
         <div className="flex items-center justify-between gap-1">
           <label
             htmlFor={inputId}
-            className={`${compact ? 'text-[11px] text-slate-600 dark:text-slate-400' : 'text-xs font-medium text-slate-700 dark:text-slate-300'}`}
+            className={`${compact ? 'text-xs text-slate-600 dark:text-slate-400' : 'text-xs font-medium text-slate-700 dark:text-slate-300'}`}
           >
             {label}
           </label>
           {inherited && (
-            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
               {lang === 'ru' ? 'глоб.' : 'global'}
             </span>
           )}
@@ -137,7 +137,7 @@ export const SegmentDurationInput: React.FC<SegmentDurationInputProps> = ({
             onClick={() => handleUnitSwitch('h')}
             aria-pressed={activeUnit === 'h'}
             className={`${
-              compact ? 'px-1.5 text-[11px] min-h-[34px]' : 'px-2.5 text-xs min-h-[40px]'
+              compact ? 'px-1.5 text-xs min-h-[34px]' : 'px-2.5 text-xs min-h-[40px]'
             } font-semibold transition-colors cursor-pointer ${
               activeUnit === 'h'
                 ? 'bg-[#00646E] text-white'
@@ -151,7 +151,7 @@ export const SegmentDurationInput: React.FC<SegmentDurationInputProps> = ({
             onClick={() => handleUnitSwitch('d')}
             aria-pressed={activeUnit === 'd'}
             className={`${
-              compact ? 'px-1.5 text-[11px] min-h-[34px]' : 'px-2.5 text-xs min-h-[40px]'
+              compact ? 'px-1.5 text-xs min-h-[34px]' : 'px-2.5 text-xs min-h-[40px]'
             } font-semibold transition-colors cursor-pointer ${
               activeUnit === 'd'
                 ? 'bg-[#00646E] text-white'
@@ -164,7 +164,7 @@ export const SegmentDurationInput: React.FC<SegmentDurationInputProps> = ({
       </div>
 
       {showTiaFormat && (
-        <div className="text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
+        <div className="text-xs font-mono num-tabular text-slate-600 dark:text-slate-400">
           TIA: {formatTiaTimeSpan(hours)} ({hours} {lang === 'ru' ? 'ч' : 'h'})
         </div>
       )}
@@ -179,7 +179,7 @@ export const SegmentDurationInput: React.FC<SegmentDurationInputProps> = ({
                 setPreferredUnit(p.hours >= 24 ? 'd' : 'h');
                 onChangeHours(p.hours);
               }}
-              className={`min-h-[26px] px-2 py-0.5 rounded text-[11px] font-mono num-tabular border transition-colors cursor-pointer ${
+              className={`min-h-[26px] px-2 py-0.5 rounded text-xs font-mono num-tabular border transition-colors cursor-pointer ${
                 hours === p.hours
                   ? 'border-[#00646E] bg-[#00646E] text-white'
                   : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-400'

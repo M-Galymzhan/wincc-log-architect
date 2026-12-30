@@ -72,7 +72,7 @@ export const TrafficGauge: React.FC<TrafficGaugeProps> = React.memo(
           />
         </div>
 
-        <div className="relative h-4 text-[11px] text-slate-600 dark:text-slate-400 font-mono num-tabular" aria-hidden="true">
+        <div className="relative h-4 text-xs text-slate-600 dark:text-slate-400 font-mono num-tabular" aria-hidden="true">
           <span className="absolute left-0">0</span>
           <span className="absolute -translate-x-1/2" style={{ left: `${position(warnThreshold)}%` }}>
             {num(warnThreshold)}

@@ -17,7 +17,6 @@ import { assessIsa18 } from './isa18';
 import { IssueCollector } from './warnings';
 import {
   SQLITE_SEGMENT_STEP_MB,
-  UNIFIED_ALARM_ENTRY_BYTES,
   UNIFIED_BASIC_MAX_LOG_MB,
   UNIFIED_ENTRY_BYTES,
   UNIFIED_MIN_LOGGING_CYCLE_SEC,
@@ -27,7 +26,9 @@ import {
   UNIFIED_SQLITE_MAX_VALUES_PER_SEC,
   getSqlDatabaseLimitGb,
   getUnifiedMaxEntriesPerLog,
+  unifiedAlarmEntryBytes,
 } from './siemensLimits';
+import { checkLogLimits } from './logLimitCheck';
 
 export { getMediumPeCycles };
 
@@ -209,7 +210,11 @@ export function calculateUnified(
   const sqlLimitGb = isMssql ? getSqlDatabaseLimitGb(config.sqlEdition || 'express') : Infinity;
   const maxEntriesPerLog = getUnifiedMaxEntriesPerLog(config.tiaVersion);
   const overhead = UNIFIED_SEGMENT_OVERHEAD_MB[storageBackend];
-  const alarmBytes = UNIFIED_ALARM_ENTRY_BYTES[storageBackend];
+  const alarmBytes = unifiedAlarmEntryBytes(storageBackend, {
+    chars: config.alarmTextChars,
+    languages: config.alarmLanguages,
+    cyrillic: config.alarmCyrillic,
+  });
 
   const retentionDays = Math.max(1, Math.floor(safeFinite(config.retentionDays, 30)));
   const globalSegmentHours = Math.max(1, Math.floor(safeFinite(config.segmentHours, 24)));
@@ -259,6 +264,7 @@ export function calculateUnified(
     retentionDays?: number;
     segmentHours?: number;
     overheadMb: number;
+    tiaMaxLogMb?: number;
     enabled: boolean;
   }) => {
     const logRetention = Math.max(1, Math.floor(safeFinite(params.retentionDays, retentionDays)));
@@ -300,6 +306,7 @@ export function calculateUnified(
       expressSegmentExceeded: size.expressSegmentExceeded ?? false,
       logLimitExceeded:
         size.totalLogMb > specs.maxLogSizeMb || params.entriesPerDay * logRetention > maxEntriesPerLog,
+      tiaMaxLogMb: params.tiaMaxLogMb,
     });
   };
 
@@ -338,6 +345,7 @@ export function calculateUnified(
       ratePerSec,
       retentionDays: dl.retentionDays,
       segmentHours: dl.segmentHours,
+      tiaMaxLogMb: dl.tiaMaxLogMb,
       overheadMb: overhead.data,
       enabled: isEnabled,
     });
@@ -365,6 +373,7 @@ export function calculateUnified(
       ratePerSec: entriesPerDay / 86400,
       retentionDays: al.retentionDays,
       segmentHours: al.segmentHours,
+      tiaMaxLogMb: al.tiaMaxLogMb,
       overheadMb: overhead.alarm,
       enabled: isEnabled,
     });
@@ -380,9 +389,11 @@ export function calculateUnified(
       categoryNameRu: 'Электронный аудит (Audit Trail)',
       categoryNameEn: 'Audit Trail',
       entriesPerDay,
-      bytesPerDay: entriesPerDay * alarmBytes,
+      // Audit entries carry their own text, the alarm texts of the project do not change them
+      bytesPerDay: entriesPerDay * unifiedAlarmEntryBytes(storageBackend),
       ratePerSec: entriesPerDay / 86400,
       overheadMb: overhead.alarm,
+      tiaMaxLogMb: config.auditTiaMaxLogMb,
       enabled: true,
     });
   }
@@ -552,6 +563,24 @@ export function calculateUnified(
       `Архивы займут ${storageOccupancyPct.toFixed(0)}% носителя. Выберите накопитель большего объёма.`,
       `The archives take ${storageOccupancyPct.toFixed(0)}% of the medium. Choose a larger one.`
     );
+  }
+
+  if (logItems.some((item) => item.enabled && item.tiaMaxLogMb !== undefined)) {
+    const limits = checkLogLimits(logItems, storageSizeGb);
+    limits.rows
+      .filter((row) => row.isSet && row.tooSmall)
+      .forEach((row) =>
+        issues.warn(
+          `Журнал "${row.name}": предел ${num(row.limitMb)} МБ в TIA меньше нужных ${num(row.neededMb)} МБ. Сохранится около ${formatRetention(row.keptDays, 'ru')} вместо ${row.retentionDays} дн.`,
+          `Log "${row.name}": the ${num(row.limitMb)} MB limit in TIA is below the ${num(row.neededMb)} MB needed. About ${formatRetention(row.keptDays, 'en')} will be kept instead of ${row.retentionDays} d.`
+        )
+      );
+    if (limits.status === 'overflow') {
+      issues.warn(
+        `Пределы журналов в TIA вместе ${num(limits.limitsMb)} МБ, а на носителе около ${num(limits.capacityMb)} МБ. Он может заполниться.`,
+        `The log limits in TIA add up to ${num(limits.limitsMb)} MB, but the medium holds about ${num(limits.capacityMb)} MB. It can fill up.`
+      );
+    }
   }
 
   if (flash.flashLifeApplicable && flash.estimatedFlashLifeYears < 3) {

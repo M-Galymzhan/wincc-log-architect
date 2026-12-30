@@ -129,7 +129,7 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
           } mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-white dark:bg-[#111827] shadow-xl border border-slate-200 dark:border-slate-700 p-2 z-50 space-y-2`}
         >
           <div className="px-2 py-1 border-b border-slate-200 dark:border-slate-800">
-            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
               {t.exportTiaDropdownTitle}
             </span>
           </div>
@@ -140,7 +140,7 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
               <div className="flex flex-col gap-1">
                 <label
                   htmlFor="tia-export-connection"
-                  className="text-[11px] font-medium text-slate-700 dark:text-slate-300"
+                  className="text-xs font-medium text-slate-700 dark:text-slate-300"
                 >
                   {lang === 'ru' ? 'Подключение (Connection)' : 'PLC Connection'}
                 </label>
@@ -159,7 +159,7 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
                   placeholder={lang === 'ru' ? 'Не указано' : 'Not set'}
                   className="w-full min-h-[32px] px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 />
-                <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-400">
+                <p className="text-xs leading-snug text-slate-600 dark:text-slate-400">
                   {lang === 'ru'
                     ? 'Впишите имя точно как в проекте TIA (HMI → Connections), иначе TIA пропустит тип, цикл и комментарий. Пустое поле: теги станут внутренними, без адреса ПЛК'
                     : 'Enter the name exactly as in the TIA project (HMI → Connections), otherwise TIA skips the type, cycle and comment. Empty: tags become internal, without a PLC address'}
@@ -167,7 +167,7 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
               </div>
             )}
 
-            <label className="flex items-start gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+            <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={expandCount}
@@ -197,11 +197,11 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
                   <span className="text-xs font-semibold text-slate-900 dark:text-white">
                     {t.exportTiaXlsxLabel}
                   </span>
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 shrink-0">
+                  <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 shrink-0">
                     {t.exportTiaXlsxBadge}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
                   {t.exportTiaXlsxDesc}
                 </p>
               </div>
@@ -225,11 +225,11 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
                     <span className="text-xs font-semibold text-slate-900 dark:text-white">
                       {t.exportTiaScriptLabel}
                     </span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
                       V19
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
                     {t.exportTiaScriptDesc}
                   </p>
                 </div>
@@ -253,11 +253,11 @@ export const ExportTiaDropdown: React.FC<ExportTiaDropdownProps> = ({
                   <span className="text-xs font-semibold text-slate-900 dark:text-white">
                     {t.exportTiaCsvLabel}
                   </span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
+                  <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
                     {t.exportTiaCsvBadge}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
                   {t.exportTiaCsvDesc}
                 </p>
               </div>

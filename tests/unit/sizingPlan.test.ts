@@ -3,7 +3,13 @@ import { PLAN_FILL_RATIO, planComfort, planUnified } from '../../src/lib/calcula
 import { checkLogLimits, realCapacityMb } from '../../src/lib/calculator/logLimitCheck';
 import { calculateUnified } from '../../src/lib/calculator/unifiedEngine';
 import { calculateComfort } from '../../src/lib/calculator/comfortEngine';
-import { createDefaultComfortConfig, createDefaultUnifiedConfig } from '../../src/lib/projectDefaults';
+import {
+  createDefaultComfortConfig,
+  createDefaultProjectState,
+  createDefaultUnifiedConfig,
+} from '../../src/lib/projectDefaults';
+import { decodeShareHash, encodeShareHash } from '../../src/lib/shareLink';
+import { unifiedAlarmEntryBytes } from '../../src/lib/calculator/siemensLimits';
 import type {
   ComfortConfig,
   ComfortTag,
@@ -208,12 +214,15 @@ describe('will the medium fill up', () => {
     })
   ).logItems;
 
+  const withLimits = (limits: Record<string, number>) =>
+    items.map((item) => ({ ...item, tiaMaxLogMb: limits[item.id] }));
+
   it('counts the real capacity of a card', () => {
     expect(realCapacityMb(2)).toBe(1907);
   });
 
   it('reports two new logs of 1000 MB on a 2 GB card (forum thread 328361)', () => {
-    const check = checkLogLimits(items, {}, 1000, 2);
+    const check = checkLogLimits(items, 2);
     expect(check).toMatchObject({ limitsMb: 2000, capacityMb: 1907, status: 'overflow', recommendedFits: true });
     // Daily segments of 4 MB
     expect(check.rows.map((row) => row.neededMb)).toEqual([360, 360]);
@@ -221,20 +230,77 @@ describe('will the medium fill up', () => {
   });
 
   it('accepts the calculated sizes and warns about a limit that is too small', () => {
-    const fitting = checkLogLimits(items, { d1: 360, a1: 360 }, 1000, 2);
+    const fitting = checkLogLimits(withLimits({ d1: 360, a1: 360 }), 2);
     expect(fitting.status).toBe('ok');
     expect(fitting.rows.every((row) => !row.tooSmall)).toBe(true);
 
-    const small = checkLogLimits(items, { d1: 180, a1: 360 }, 1000, 2);
+    const small = checkLogLimits(withLimits({ d1: 180, a1: 360 }), 2);
     expect(small.rows[0]).toMatchObject({ tooSmall: true, keptDays: 45 });
-    expect(checkLogLimits(items, { d1: 900, a1: 900 }, 1000, 2).status).toBe('tight');
+    expect(checkLogLimits(withLimits({ d1: 900, a1: 900 }), 2).status).toBe('tight');
   });
 
   it('leaves out logs without entries', () => {
-    expect(checkLogLimits(items.map((item) => ({ ...item, entriesPerDay: 0 })), {}, 1000, 2)).toMatchObject({
+    expect(checkLogLimits(items.map((item) => ({ ...item, entriesPerDay: 0 })), 2)).toMatchObject({
       rows: [],
       limitsMb: 0,
       status: 'ok',
     });
+  });
+
+  it('warns in the calculator only after the limits were entered', () => {
+    const config = unifiedConfig({ storageSizeGb: 2, retentionDays: 90, segmentHours: 24 });
+    const tags = [unifiedTag({ count: 1, cycleSec: 60 })];
+    const messages = (tiaMaxLogMb?: number) =>
+      calculateUnified(
+        tags,
+        { ...config, dataLogs: [{ id: 'd1', name: 'Data', enabled: true, tiaMaxLogMb }] },
+        'en'
+      ).warnings.filter((text) => /limit/i.test(text));
+    expect(messages()).toEqual([]);
+    expect(messages(1000)).toEqual([]);
+    expect(messages(180)[0]).toContain('About 45 d will be kept instead of 90 d');
+    expect(messages(5000)[0]).toContain('5,000 MB');
+  });
+
+  it('keeps limits and alarm texts in a saved project and in a shared link', async () => {
+    const state = createDefaultProjectState('en');
+    Object.assign(state.unifiedConfig, {
+      alarmTextChars: 120,
+      alarmLanguages: 3,
+      alarmCyrillic: true,
+      auditTiaMaxLogMb: 500,
+    });
+    state.unifiedConfig.dataLogs![0].tiaMaxLogMb = 700;
+    state.unifiedConfig.alarmLogs![0].tiaMaxLogMb = 300;
+    const shared = await decodeShareHash(await encodeShareHash(state, 'unified'), 'en');
+    expect(shared?.state.unifiedConfig).toEqual(state.unifiedConfig);
+  });
+});
+
+describe('alarm texts', () => {
+  it('follows the figures of Siemens: base plus text per character and language', () => {
+    expect(unifiedAlarmEntryBytes('sqlite')).toBe(360);
+    expect(unifiedAlarmEntryBytes('mssql')).toBe(2120);
+    expect(unifiedAlarmEntryBytes('sqlite', { chars: 100, languages: 3 })).toBe(600);
+    expect(unifiedAlarmEntryBytes('sqlite', { chars: 100, languages: 3, cyrillic: true })).toBe(900);
+    expect(unifiedAlarmEntryBytes('mssql', { chars: 100, languages: 3, cyrillic: true })).toBe(2600);
+  });
+
+  it('changes alarm logs and leaves data logs and the audit trail alone', () => {
+    const size = (patch: Partial<UnifiedConfig>) =>
+      Object.fromEntries(
+        calculateUnified(
+          [unifiedTag()],
+          unifiedConfig({
+            alarmLogs: [{ id: 'a1', name: 'Alarms', entriesPerDay: 1000, enabled: true }],
+            includeAudit: true,
+            auditEntriesPerDay: 1000,
+            ...patch,
+          })
+        ).logItems.map((log) => [log.id, log.dailyRawBytes])
+      );
+    const before = size({});
+    const after = size({ alarmTextChars: 100, alarmLanguages: 2 });
+    expect(after).toEqual({ ...before, a1: 500_000 });
   });
 });

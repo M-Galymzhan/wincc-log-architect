@@ -55,14 +55,14 @@ export const NetworkBandwidthCard: React.FC<NetworkBandwidthCardProps> = React.m
               <h3 className="font-semibold text-xs text-slate-900 dark:text-slate-100 truncate">
                 {t.networkCardTitle}
               </h3>
-              <span className="text-[11px] text-slate-600 dark:text-slate-400">
+              <span className="text-xs text-slate-600 dark:text-slate-400">
                 S7comm / OMS+ / OPC UA
               </span>
             </div>
           </div>
 
           <span
-            className={`text-[11px] font-semibold px-2 py-0.5 rounded border inline-flex items-center gap-1 ${statusBadgeColor}`}
+            className={`text-xs font-semibold px-2 py-0.5 rounded border inline-flex items-center gap-1 ${statusBadgeColor}`}
           >
             <StatusIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             {statusLabel}
@@ -72,13 +72,13 @@ export const NetworkBandwidthCard: React.FC<NetworkBandwidthCardProps> = React.m
         <div className="flex flex-col gap-2 p-3 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800">
           <div className="flex items-baseline justify-between gap-2">
             <div>
-              <span className="text-[11px] text-slate-600 dark:text-slate-400">{t.networkBandwidth}</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400">{t.networkBandwidth}</span>
               <div className="text-lg font-bold font-mono num-tabular text-slate-900 dark:text-white">
                 {formattedBandwidth}
               </div>
             </div>
             <div className="text-right">
-              <span className="text-[11px] text-slate-600 dark:text-slate-400">{t.networkSaturation}</span>
+              <span className="text-xs text-slate-600 dark:text-slate-400">{t.networkSaturation}</span>
               <div className="text-xs font-bold font-mono num-tabular text-slate-800 dark:text-slate-200">
                 {network.fastEthernetSaturationPct}% / 100 {lang === 'ru' ? 'Мбит/с' : 'Mbps'}
               </div>
@@ -102,7 +102,7 @@ export const NetworkBandwidthCard: React.FC<NetworkBandwidthCardProps> = React.m
 
         <div className="grid grid-cols-3 gap-2 text-xs">
           <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800">
-            <span className="text-slate-600 dark:text-slate-400 block text-[11px] truncate">
+            <span className="text-slate-600 dark:text-slate-400 block text-xs truncate">
               {t.networkDailyVolume}
             </span>
             <span className="font-mono num-tabular font-semibold text-slate-900 dark:text-slate-100">
@@ -111,7 +111,7 @@ export const NetworkBandwidthCard: React.FC<NetworkBandwidthCardProps> = React.m
           </div>
 
           <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800">
-            <span className="text-slate-600 dark:text-slate-400 block text-[11px] truncate">
+            <span className="text-slate-600 dark:text-slate-400 block text-xs truncate">
               {t.networkMonthlyVolume}
             </span>
             <span className="font-mono num-tabular font-semibold text-slate-900 dark:text-slate-100">
@@ -120,7 +120,7 @@ export const NetworkBandwidthCard: React.FC<NetworkBandwidthCardProps> = React.m
           </div>
 
           <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800">
-            <span className="text-slate-600 dark:text-slate-400 block text-[11px] truncate">
+            <span className="text-slate-600 dark:text-slate-400 block text-xs truncate">
               {t.networkPacketsPerSec}
             </span>
             <span className="font-mono num-tabular font-semibold text-slate-900 dark:text-slate-100">

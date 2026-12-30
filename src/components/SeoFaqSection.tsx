@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Language } from '../lib/types';
 import { translations } from '../lib/i18n';
 import { SOURCE_DOCUMENTS, SourceId } from '../lib/calculator/siemensLimits';
-import { ARTICLE_SEGMENT } from '../lib/retentionArticle';
+import { ARTICLES } from '../lib/articles';
 import { SUPPORT_URL } from '../lib/version';
 import { HelpCircle, BookOpen, ExternalLink, Calculator, Coffee } from 'lucide-react';
 
@@ -91,13 +91,19 @@ export const SeoFaqSection: React.FC<SeoFaqSectionProps> = React.memo(
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
             {sectionIntro}
           </p>
-          <Link
-            href={`/${lang}/${ARTICLE_SEGMENT}`}
-            className="mt-3 min-h-[44px] inline-flex items-center gap-2 text-sm font-semibold text-[#00646E] dark:text-[#22C4D6] underline underline-offset-2 hover:no-underline"
-          >
-            <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
-            {t.articleLink}
-          </Link>
+          <ul className="mt-3">
+            {Object.values(ARTICLES).map(({ segment, content }) => (
+              <li key={segment}>
+                <Link
+                  href={`/${lang}/${segment}`}
+                  className="min-h-[44px] inline-flex items-center gap-2 text-sm font-semibold text-[#00646E] dark:text-[#22C4D6] underline underline-offset-2 hover:no-underline"
+                >
+                  <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  {content[lang].h1}
+                </Link>
+              </li>
+            ))}
+          </ul>
         </div>
 
         {/* Route-specific FAQ (JSON-LD FAQPage is rendered at page level to prevent duplicate schema) */}
@@ -140,13 +146,13 @@ export const SeoFaqSection: React.FC<SeoFaqSectionProps> = React.memo(
             {formulas.map((f, idx) => (
               <div key={idx} className="workbench-panel p-4 flex flex-col justify-between gap-2.5">
                 <div className="space-y-2">
-                  <div className="text-[11px] font-mono font-semibold text-[#00646E] dark:text-[#22C4D6]">
+                  <div className="text-xs font-mono font-semibold text-[#00646E] dark:text-[#22C4D6]">
                     {f.platform}
                   </div>
                   <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                     {f.title}
                   </h4>
-                  <div className="p-2.5 rounded-md bg-slate-100 dark:bg-[#0D1524] font-mono text-[11px] text-slate-900 dark:text-slate-100 break-words">
+                  <div className="p-2.5 rounded-md bg-slate-100 dark:bg-[#0D1524] font-mono text-xs text-slate-900 dark:text-slate-100 break-words">
                     {f.math}
                   </div>
                 </div>
@@ -183,7 +189,7 @@ export const SeoFaqSection: React.FC<SeoFaqSectionProps> = React.memo(
                   <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                     {ref.title}
                   </div>
-                  <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                  <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                     {ref.source}
                   </div>
                 </div>

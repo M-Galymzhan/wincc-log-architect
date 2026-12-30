@@ -93,8 +93,8 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(
               }`}
             >
               <span className="flex items-center gap-2 min-w-0">
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{tab.label}</span>
+                <Icon className="max-sm:hidden w-4 h-4 shrink-0" aria-hidden="true" />
+                <span data-tab-name className="leading-tight sm:truncate">{tab.label}</span>
               </span>
 
               <span className="flex items-center gap-1.5 shrink-0">
@@ -102,7 +102,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(
                   <span
                     title={t.tabHasWarnings}
                     aria-label={formatPlural(tab.warnCount, lang, ['предупреждение', 'предупреждения', 'предупреждений'], ['warning', 'warnings'])}
-                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-mono num-tabular font-semibold ${
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-mono num-tabular font-semibold ${
                       isActive
                         ? 'bg-amber-400 text-amber-950'
                         : 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300'
@@ -113,7 +113,10 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(
                   </span>
                 )}
                 <span
-                  className={`hidden sm:inline-block text-[11px] font-mono px-1.5 py-0.5 rounded ${
+                  className={`hidden ${
+                    // The name of the tab matters more than its database when a warning takes the room
+                    tab.warnCount > 0 ? 'min-[1440px]:inline-block' : 'sm:inline-block'
+                  } text-xs font-mono px-1.5 py-0.5 rounded ${
                     isActive
                       ? 'bg-white/15 text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'

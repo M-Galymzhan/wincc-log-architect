@@ -135,7 +135,7 @@ export const OpennessScriptModal: React.FC<OpennessScriptModalProps> = ({
               ? 'Нужен доступ к Openness: пользователь должен состоять в группе Windows «Siemens TIA Openness». Если TIA Portal запущен от имени администратора, откройте PowerShell тоже от имени администратора и выполните:'
               : 'Openness access is required: the user must belong to the Windows group "Siemens TIA Openness". If TIA Portal runs as administrator, open PowerShell as administrator too and run:'}
           </p>
-          <code className="block overflow-x-auto whitespace-pre rounded-md bg-slate-100 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800 px-2.5 py-2 font-mono text-[11px] text-slate-800 dark:text-slate-200">
+          <code className="block overflow-x-auto whitespace-pre rounded-md bg-slate-100 dark:bg-[#0D1524] border border-slate-200 dark:border-slate-800 px-2.5 py-2 font-mono text-xs text-slate-800 dark:text-slate-200">
             {ADMIN_COMMAND}
           </code>
         </div>

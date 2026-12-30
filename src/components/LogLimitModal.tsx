@@ -15,17 +15,30 @@ interface LogLimitModalProps {
   logItems: CalculatedLogItem[];
   storageSizeGb: number;
   lang: Language;
+  /** An empty object removes the limits from the project. */
+  onSave: (limits: Record<string, number>) => void;
 }
 
-export const LogLimitModal: React.FC<LogLimitModalProps> = ({ onClose, logItems, storageSizeGb, lang }) => {
+export const LogLimitModal: React.FC<LogLimitModalProps> = ({
+  onClose,
+  logItems,
+  storageSizeGb,
+  lang,
+  onSave,
+}) => {
   const isRu = lang === 'ru';
   const [limits, setLimits] = useState<Record<string, number>>({});
   const check = useMemo(
-    () => checkLogLimits(logItems, limits, TIA_DEFAULT_MAX_LOG_MB, storageSizeGb),
+    () =>
+      checkLogLimits(
+        logItems.map((log) => ({ ...log, tiaMaxLogMb: limits[log.id] ?? log.tiaMaxLogMb })),
+        storageSizeGb
+      ),
     [logItems, limits, storageSizeGb]
   );
   const size = (mb: number) => `${Math.round(mb).toLocaleString(isRu ? 'ru-RU' : 'en-US')} ${isRu ? 'МБ' : 'MB'}`;
   const shortLogs = check.rows.filter((row) => row.tooSmall);
+  const isSaved = logItems.some((log) => log.tiaMaxLogMb !== undefined);
   const isGood = check.status === 'ok' && shortLogs.length === 0;
 
   const verdict = {
@@ -61,6 +74,18 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({ onClose, logItems,
       maxWidthClass="max-w-xl"
       footer={
         <div className="flex flex-wrap justify-end gap-2">
+          {isSaved && (
+            <button
+              type="button"
+              onClick={() => {
+                onSave({});
+                onClose();
+              }}
+              className="min-h-[40px] px-3 py-2 rounded-lg text-red-700 dark:text-red-400 text-sm font-medium cursor-pointer"
+            >
+              {isRu ? 'Убрать пределы' : 'Remove limits'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setLimits(Object.fromEntries(check.rows.map((row) => [row.id, row.neededMb])))}
@@ -71,10 +96,14 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({ onClose, logItems,
           </button>
           <button
             type="button"
-            onClick={onClose}
-            className="min-h-[40px] px-4 py-2 rounded-lg bg-[#00646E] hover:bg-[#004F57] text-white text-sm font-semibold cursor-pointer"
+            disabled={check.rows.length === 0}
+            onClick={() => {
+              onSave(Object.fromEntries(check.rows.map((row) => [row.id, row.limitMb])));
+              onClose();
+            }}
+            className="min-h-[40px] px-4 py-2 rounded-lg bg-[#00646E] hover:bg-[#004F57] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
-            {isRu ? 'Готово' : 'Done'}
+            {isRu ? 'Сохранить в проект' : 'Save to the project'}
           </button>
         </div>
       }
@@ -154,8 +183,8 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({ onClose, logItems,
             </ul>
             <p className="text-xs text-slate-600 dark:text-slate-400">
               {isRu
-                ? `Сначала подставлено ${TIA_DEFAULT_MAX_LOG_MB} МБ: столько TIA Portal V19 задаёт новому журналу. Другие файлы на носителе не учтены.`
-                : `The fields start at ${TIA_DEFAULT_MAX_LOG_MB} MB, the value TIA Portal V19 gives a new log. Other files on the medium are not counted.`}
+                ? `Для журнала без сохранённого предела подставлено ${TIA_DEFAULT_MAX_LOG_MB} МБ: столько TIA Portal V19 задаёт новому журналу. Другие файлы на носителе не учтены.`
+                : `A log without a saved limit shows ${TIA_DEFAULT_MAX_LOG_MB} MB, the value TIA Portal V19 gives a new log. Other files on the medium are not counted.`}
             </p>
           </>
         )}

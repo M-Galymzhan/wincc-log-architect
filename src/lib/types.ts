@@ -158,6 +158,8 @@ export interface UnifiedDataLogConfig {
   name: string;
   retentionDays?: number;
   segmentHours?: number;
+  /** "Maximum log size" set in TIA Portal, entered by the user. */
+  tiaMaxLogMb?: number;
   enabled: boolean;
 }
 
@@ -177,6 +179,7 @@ export interface UnifiedAlarmLogConfig {
   entriesPerDay: number;
   retentionDays?: number;
   segmentHours?: number;
+  tiaMaxLogMb?: number;
   enabled: boolean;
 }
 
@@ -202,6 +205,8 @@ export interface CalculatedLogItem {
   expressSegmentExceeded?: boolean;
   /** Log is larger than the device allows (Unified Basic) or holds too many entries (V17). */
   logLimitExceeded?: boolean;
+  /** "Maximum log size" set in TIA Portal, when the user entered it. */
+  tiaMaxLogMb?: number;
 }
 
 export type NandClass = 'slc' | 'pslc' | 'mlc' | 'tlc' | 'qlc';
@@ -221,8 +226,13 @@ export interface UnifiedConfig {
   alarmTags?: UnifiedAlarmTag[];
   includeAlarms: boolean;
   alarmsPerDay: number;
+  /** Alarm text of one entry; without values 60 characters in one language are assumed. */
+  alarmTextChars?: number;
+  alarmLanguages?: number;
+  alarmCyrillic?: boolean;
   includeAudit: boolean;
   auditEntriesPerDay: number;
+  auditTiaMaxLogMb?: number;
   storageMedium: StorageMediumKey;
   storageSizeGb: number;
   nandClass?: NandClass;

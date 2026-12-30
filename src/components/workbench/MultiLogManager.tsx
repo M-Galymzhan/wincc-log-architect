@@ -33,6 +33,10 @@ interface UnifiedLogManagerProps {
   onChangeDataLogs: (next: UnifiedDataLogConfig[]) => void;
   onChangeAlarmLogs: (next: UnifiedAlarmLogConfig[]) => void;
   onChangeAudit: (include: boolean, entriesPerDay: number) => void;
+  alarmText: { chars: number; languages: number; cyrillic: boolean };
+  alarmEntryBytes: number;
+  isMssql: boolean;
+  onChangeAlarmText: (next: { chars: number; languages: number; cyrillic: boolean }) => void;
   onResetAllOverrides?: () => void;
 }
 
@@ -50,6 +54,10 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
     onChangeDataLogs,
     onChangeAlarmLogs,
     onChangeAudit,
+    alarmText,
+    alarmEntryBytes,
+    isMssql,
+    onChangeAlarmText,
     onResetAllOverrides,
   }) => {
     const calcById = new Map(calculatedLogs.map((l) => [l.id, l]));
@@ -161,7 +169,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
                     <div className="flex flex-col gap-1 min-w-0">
                       <label
                         htmlFor={`udl-name-${log.id}`}
-                        className="text-[11px] text-slate-600 dark:text-slate-400"
+                        className="text-xs text-slate-600 dark:text-slate-400"
                       >
                         {lang === 'ru' ? 'Имя журнала (TIA)' : 'Log name (TIA)'}
                       </label>
@@ -235,7 +243,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
                   </div>
 
                   {/* Live calculated metrics strip + ASCII warning */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-xs">
                     {calc && log.enabled ? (
                       <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
                         <span className="px-1.5 py-0.5 rounded bg-[#E6F4F5] dark:bg-[#00646E]/30 text-[#00646E] dark:text-[#22C4D6] font-semibold">
@@ -315,7 +323,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
                       <div className="flex flex-col gap-1 min-w-0">
                         <label
                           htmlFor={`ual-name-${log.id}`}
-                          className="text-[11px] text-slate-600 dark:text-slate-400"
+                          className="text-xs text-slate-600 dark:text-slate-400"
                         >
                           {lang === 'ru' ? 'Имя журнала' : 'Alarm log name'}
                         </label>
@@ -402,7 +410,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-xs">
                       {calc && log.enabled ? (
                         <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-semibold">
@@ -441,6 +449,46 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
               })}
             </div>
           )}
+          {alarmLogs.length > 0 && (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 sm:items-end">
+                <NumericInput
+                  id="alarm-text-chars"
+                  label={lang === 'ru' ? 'Символов в тексте тревоги' : 'Characters per alarm text'}
+                  value={alarmText.chars}
+                  min={0}
+                  max={5120}
+                  integer
+                  onChange={(chars) => onChangeAlarmText({ ...alarmText, chars })}
+                />
+                <NumericInput
+                  id="alarm-languages"
+                  label={lang === 'ru' ? 'Языков в Runtime' : 'Runtime languages'}
+                  value={alarmText.languages}
+                  min={1}
+                  max={32}
+                  integer
+                  onChange={(languages) => onChangeAlarmText({ ...alarmText, languages })}
+                />
+                {!isMssql && (
+                  <label className="inline-flex items-center gap-2 min-h-[40px] text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={alarmText.cyrillic}
+                      onChange={(e) => onChangeAlarmText({ ...alarmText, cyrillic: e.target.checked })}
+                      className="w-4 h-4 accent-[#00646E]"
+                    />
+                    {lang === 'ru' ? 'Тексты на кириллице' : 'Cyrillic texts'}
+                  </label>
+                )}
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {lang === 'ru'
+                  ? `Одна тревога займёт около ${alarmEntryBytes.toLocaleString('ru-RU')} Б. Если у тревоги несколько текстов, сложите их длину.${isMssql ? '' : ' 2 байта на символ кириллицы: оценка.'}`
+                  : `One alarm takes about ${alarmEntryBytes.toLocaleString('en-US')} B. Add up the texts if an alarm has several.${isMssql ? '' : ' 2 bytes per Cyrillic character are an estimate.'}`}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Audit Trail */}
@@ -461,7 +509,7 @@ export const UnifiedLogManager: React.FC<UnifiedLogManagerProps> = React.memo(
               </span>
             </label>
             {includeAudit && calcById.get('audit_trail') && (
-              <div className="pl-6 text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
+              <div className="pl-6 text-xs font-mono num-tabular text-slate-600 dark:text-slate-400">
                 Max seg: {formatCompactSize(calcById.get('audit_trail')!.sqliteSegmentMb, lang)} · Max log:{' '}
                 {formatCompactSize(calcById.get('audit_trail')!.totalLogMb, lang)}
               </div>
@@ -629,7 +677,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
                     <div className="flex flex-col gap-1 min-w-0">
                       <label
                         htmlFor={`cdl-name-${log.id}`}
-                        className="text-[11px] text-slate-600 dark:text-slate-400"
+                        className="text-xs text-slate-600 dark:text-slate-400"
                       >
                         {lang === 'ru' ? 'Имя файла' : 'Log name'}
                       </label>
@@ -700,7 +748,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
                     <div className="flex flex-col gap-1">
                       <label
                         htmlFor={`cdl-method-${log.id}`}
-                        className="text-[11px] text-slate-600 dark:text-slate-400"
+                        className="text-xs text-slate-600 dark:text-slate-400"
                       >
                         {lang === 'ru' ? 'Метод' : 'Method'}
                       </label>
@@ -734,7 +782,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-xs">
                     {calc && log.enabled ? (
                       <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
                         <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-semibold">
@@ -810,7 +858,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
                       <div className="flex flex-col gap-1 min-w-0">
                         <label
                           htmlFor={`cal-name-${log.id}`}
-                          className="text-[11px] text-slate-600 dark:text-slate-400"
+                          className="text-xs text-slate-600 dark:text-slate-400"
                         >
                           {lang === 'ru' ? 'Имя файла' : 'Alarm log name'}
                         </label>
@@ -898,7 +946,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-7 text-xs">
                       {calc && log.enabled ? (
                         <div className="flex flex-wrap items-center gap-2 font-mono num-tabular text-slate-700 dark:text-slate-300">
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-semibold">
@@ -950,7 +998,7 @@ export const ComfortLogManager: React.FC<ComfortLogManagerProps> = React.memo(
               </span>
             </label>
             {includeAudit && calcById.get('audit_trail') && (
-              <div className="pl-6 text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
+              <div className="pl-6 text-xs font-mono num-tabular text-slate-600 dark:text-slate-400">
                 {calcById.get('audit_trail')!.recommendedLogFiles} {lang === 'ru' ? 'сегм.' : 'segs'} ·{' '}
                 {formatCompactSize(calcById.get('audit_trail')!.totalLogMb, lang)}
               </div>

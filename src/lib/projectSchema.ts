@@ -36,6 +36,8 @@ type Raw = Record<string, unknown>;
 const MAX_TEXT = 1_000;
 const MAX_ROWS = 100_000;
 const MAX_TIA_CELLS = 60;
+/** 4 TB, the largest log of a Unified Comfort Panel. */
+const MAX_LOG_MB = 4 * 1024 * 1024;
 
 export function isRecord(value: unknown): value is Raw {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -318,13 +320,18 @@ export function sanitizeUnifiedConfig(raw: Raw, defaults: UnifiedConfig): Unifie
     deviceType === 'pc_rt' ? 'pc_rt' : 'ucp_mtp1200'
   );
   const dataLogs = list<UnifiedDataLogConfig>(raw.dataLogs, defaults.dataLogs, (item) =>
-    compact({ ...logBase(item, 'Data_Log'), segmentHours: optNum(item.segmentHours, 1, 87_600) })
+    compact({
+      ...logBase(item, 'Data_Log'),
+      segmentHours: optNum(item.segmentHours, 1, 87_600),
+      tiaMaxLogMb: optNum(item.tiaMaxLogMb, 1, MAX_LOG_MB),
+    })
   );
   const alarmLogs = list<UnifiedAlarmLogConfig>(raw.alarmLogs, defaults.alarmLogs, (item) =>
     compact({
       ...logBase(item, 'Alarm_Log'),
       entriesPerDay: num(item.entriesPerDay, 0, 0),
       segmentHours: optNum(item.segmentHours, 1, 87_600),
+      tiaMaxLogMb: optNum(item.tiaMaxLogMb, 1, MAX_LOG_MB),
     })
   );
   const alarmTags = list<UnifiedAlarmTag>(raw.alarmTags, defaults.alarmTags, (item) => compact(alarmTag(item)));
@@ -348,8 +355,12 @@ export function sanitizeUnifiedConfig(raw: Raw, defaults: UnifiedConfig): Unifie
     alarmTags: alarmTags && withUniqueIds(alarmTags, 'alm'),
     includeAlarms: bool(raw.includeAlarms, defaults.includeAlarms),
     alarmsPerDay: num(raw.alarmsPerDay, defaults.alarmsPerDay, 0),
+    alarmTextChars: optNum(raw.alarmTextChars, 0, 5_120),
+    alarmLanguages: optNum(raw.alarmLanguages, 1, 32),
+    alarmCyrillic: raw.alarmCyrillic === true ? true : undefined,
     includeAudit: bool(raw.includeAudit, defaults.includeAudit),
     auditEntriesPerDay: num(raw.auditEntriesPerDay, defaults.auditEntriesPerDay, 0),
+    auditTiaMaxLogMb: optNum(raw.auditTiaMaxLogMb, 1, MAX_LOG_MB),
     storageMedium: normalizeStorageMedium(text(raw.storageMedium, defaults.storageMedium)),
     storageSizeGb: num(raw.storageSizeGb, defaults.storageSizeGb, 0.1, 1e6),
     nandClass: optOneOf(raw.nandClass, NAND_CLASSES),

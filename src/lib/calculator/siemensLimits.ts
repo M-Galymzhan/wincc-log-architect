@@ -112,14 +112,28 @@ export const UNIFIED_SEGMENT_OVERHEAD_MB = {
   mssql: { data: 5, alarm: 3.5 },
 } as const;
 
-/** Alarm text length assumed when sizing alarm logs (one language). */
+/** Alarm text length assumed until the user sets it. */
 export const ASSUMED_ALARM_TEXT_CHARS = 60;
 
-/** WinCC Unified: alarm entry = base + text (1 byte per character in SQLite, 2 bytes in MS SQL). */
-export const UNIFIED_ALARM_ENTRY_BYTES = {
-  sqlite: 300 + ASSUMED_ALARM_TEXT_CHARS,
-  mssql: 2000 + ASSUMED_ALARM_TEXT_CHARS * 2,
-} as const;
+const UNIFIED_ALARM_BASE_BYTES = { sqlite: 300, mssql: 2000 } as const;
+
+export interface AlarmTextSettings {
+  /** Characters of one alarm in one language, all its texts together. */
+  chars?: number;
+  languages?: number;
+  cyrillic?: boolean;
+}
+
+/**
+ * WinCC Unified: alarm entry = base + text per character and language. MS SQL takes 2 bytes per
+ * character. For SQLite Siemens says "at least 1 byte"; 2 bytes for Cyrillic is an estimate that
+ * follows from UTF-8.
+ */
+export function unifiedAlarmEntryBytes(backend: 'sqlite' | 'mssql', text: AlarmTextSettings = {}): number {
+  const bytesPerChar = backend === 'mssql' || text.cyrillic ? 2 : 1;
+  const chars = Math.max(0, text.chars ?? ASSUMED_ALARM_TEXT_CHARS);
+  return UNIFIED_ALARM_BASE_BYTES[backend] + chars * bytesPerChar * Math.max(1, text.languages ?? 1);
+}
 
 /** SQLite segments are always created in multiples of 4 MB. */
 export const SQLITE_SEGMENT_STEP_MB = 4;
@@ -231,6 +245,14 @@ export const LIMIT_REFERENCES: LimitReference[] = [
     labelEn: 'Entry size: 32-bit / 64-bit / text',
     valueRu: '80 / 106 / 586 Б',
     valueEn: '80 / 106 / 586 B',
+    source: 'unified_comfort_v20',
+  },
+  {
+    platform: 'unified',
+    labelRu: 'Запись тревоги: основа и текст (SQLite)',
+    labelEn: 'Alarm entry: base and text (SQLite)',
+    valueRu: '300 Б и от 1 Б на символ и язык (кириллица 2 Б, оценка)',
+    valueEn: '300 B and at least 1 B per character and language (Cyrillic 2 B, estimate)',
     source: 'unified_comfort_v20',
   },
   {

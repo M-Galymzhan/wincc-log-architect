@@ -163,7 +163,7 @@ export const BulkAddModal: React.FC<BulkAddModalProps> = ({
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {lang === 'ru' ? `1 группа (x${count})` : `1 grouped row (x${count})`}
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="text-xs text-slate-600 dark:text-slate-400">
                   {lang === 'ru'
                     ? 'Компактная строка для расчетов и пакетного экспорта'
                     : 'Compact row for sizing and bulk export'}
@@ -189,7 +189,7 @@ export const BulkAddModal: React.FC<BulkAddModalProps> = ({
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {lang === 'ru' ? `${Math.min(count, 500)} отдельных строк` : `${Math.min(count, 500)} individual rows`}
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="text-xs text-slate-600 dark:text-slate-400">
                   {lang === 'ru'
                     ? `${prefix}1, ${prefix}2 ... (лимит 500 строк за раз)`
                     : `${prefix}1, ${prefix}2 ... (up to 500 rows per batch)`}

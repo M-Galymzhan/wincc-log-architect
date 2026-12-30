@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { Calculator, Coffee, MessageSquareWarning } from 'lucide-react';
 import { SOURCE_DOCUMENTS, SourceId } from '../lib/calculator/siemensLimits';
 import { translations } from '../lib/i18n';
-import { ARTICLE_PUBLISHED, ARTICLE_SEGMENT, ArticleBlock, RETENTION_ARTICLE } from '../lib/retentionArticle';
+import type { Article } from '../lib/articles';
+import type { ArticleBlock } from '../lib/retentionArticle';
 import { SITE_URL } from '../lib/routeSeo';
 import type { Language } from '../lib/types';
 import { APP_VERSION, SUPPORT_URL, feedbackUrl } from '../lib/version';
@@ -114,13 +115,13 @@ function Block({ block, lang }: { block: ArticleBlock; lang: Language }) {
   }
 }
 
-export function ArticlePage({ lang }: { lang: Language }) {
-  const article = RETENTION_ARTICLE[lang];
+export function ArticlePage({ lang, article: page }: { lang: Language; article: Article }) {
+  const article = page.content[lang];
   const t = translations[lang];
   const isRu = lang === 'ru';
   const other = isRu ? 'en' : 'ru';
   const home = `${SITE_URL}/${lang}`;
-  const url = `${home}/${ARTICLE_SEGMENT}`;
+  const url = `${home}/${page.segment}`;
   const jsonLd = {
     '@context': 'https://schema.org',
     '@graph': [
@@ -132,8 +133,8 @@ export function ArticlePage({ lang }: { lang: Language }) {
         url,
         mainEntityOfPage: url,
         image: `${SITE_URL}/opengraph-image`,
-        datePublished: ARTICLE_PUBLISHED,
-        dateModified: ARTICLE_PUBLISHED,
+        datePublished: page.published,
+        dateModified: page.published,
         author: { '@type': 'Person', name: 'M-Galymzhan', url: 'https://github.com/M-Galymzhan' },
       },
       {
@@ -156,7 +157,7 @@ export function ArticlePage({ lang }: { lang: Language }) {
             {isRu ? 'Калькулятор архивов WinCC' : 'WinCC log calculator'}
           </Link>
           <Link
-            href={`/${other}/${ARTICLE_SEGMENT}`}
+            href={`/${other}/${page.segment}`}
             hrefLang={other}
             lang={other}
             className="min-h-[44px] px-2 inline-flex items-center text-sm font-semibold hover:underline"
@@ -185,7 +186,7 @@ export function ArticlePage({ lang }: { lang: Language }) {
             {isRu ? 'Открыть калькулятор' : 'Open the calculator'}
           </Link>
           <a
-            href={feedbackUrl(lang, ARTICLE_SEGMENT)}
+            href={feedbackUrl(lang, page.segment)}
             target="_blank"
             rel="noopener noreferrer"
             className="min-h-[44px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 inline-flex items-center gap-2"

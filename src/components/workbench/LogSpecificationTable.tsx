@@ -80,7 +80,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                 : 'Per-Log TIA Portal Sizing Parameters'}
             </h2>
           </div>
-          <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+          <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
             {isMssql ? 'MS SQL (.mdf + 25% .ldf)' : lang === 'ru' ? 'SQLite WAL (шаг 4 МБ)' : 'SQLite WAL (4 MB step)'}
           </span>
         </div>
@@ -134,7 +134,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                       <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                         {item.name}
                       </div>
-                      <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold ${categoryBadge}`}>
+                      <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[11px] font-semibold ${categoryBadge}`}>
                         {item.category === 'data'
                           ? 'Data Log'
                           : item.category === 'alarm'
@@ -150,7 +150,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                           {lang === 'ru' ? 'тег.' : 'tags'}
                         </div>
                       )}
-                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                      <div className="text-xs text-slate-600 dark:text-slate-400">
                         {item.entriesPerDay.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')}{' '}
                         {lang === 'ru' ? 'зап/сут' : 'rec/d'}
                       </div>
@@ -198,7 +198,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                           <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
                         )}
                       </button>
-                      <div className="text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400 mt-0.5">
+                      <div className="text-xs font-mono num-tabular text-slate-600 dark:text-slate-400 mt-0.5">
                         {Math.round(item.totalLogMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} {lang === 'ru' ? 'МБ' : 'MB'} ({item.storageOccupancyPct.toFixed(1)}%)
                       </div>
                     </td>
@@ -210,7 +210,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                           · {formatSegmentHuman(item.segmentHours, lang)}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                      <div className="text-xs text-slate-600 dark:text-slate-400">
                         {formatTiaDaysSpan(item.retentionDays)} ({item.retentionDays}{' '}
                         {lang === 'ru' ? 'дн' : 'd'})
                       </div>
@@ -266,7 +266,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                 <td className="px-3 py-2 font-bold text-[#00646E] dark:text-[#22C4D6]">
                   {formatCompactSize(totalStorageUsedMb, lang)} ({storageOccupancyPct.toFixed(1)}%)
                 </td>
-                <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">{mountPath}</td>
+                <td className="px-3 py-2 text-xs text-slate-600 dark:text-slate-400">{mountPath}</td>
                 <td colSpan={2} className="px-3 py-2 text-right whitespace-nowrap">
                   <span
                     title={
@@ -334,7 +334,7 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                 : 'Per-Log TIA Portal Parameters (Historical Data)'}
             </h2>
           </div>
-          <span className="text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
+          <span className="text-xs font-mono num-tabular text-slate-600 dark:text-slate-400">
             {totalSegmentsAcrossAllLogs} / {maxAllowedTotalSegments} {lang === 'ru' ? 'сегм.' : 'segs'}
           </span>
         </div>
@@ -359,7 +359,7 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                   <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="px-3 py-2.5">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">{item.name}</div>
-                      <div className="text-[10px] font-sans text-slate-600 dark:text-slate-400">
+                      <div className="text-[11px] font-sans text-slate-600 dark:text-slate-400">
                         {lang === 'ru' ? item.categoryNameRu : item.categoryNameEn} · {item.format.toUpperCase()}
                       </div>
                     </td>
@@ -399,7 +399,7 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         {formatCompactSize(item.totalLogMb, lang)}
                       </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                      <div className="text-xs text-slate-600 dark:text-slate-400">
                         {formatCompactSize(item.fileSizeMb, lang)} / {lang === 'ru' ? 'сегмент' : 'segment'}
                       </div>
                     </td>
@@ -421,7 +421,7 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                           {lang === 'ru' ? `из ${item.retentionDays} дн` : `of ${item.retentionDays} d`}
                         </span>
                       )}
-                      <div className="text-[10px] font-sans text-slate-600 dark:text-slate-400">
+                      <div className="text-[11px] font-sans text-slate-600 dark:text-slate-400">
                         {item.logMethod === 'circular'
                           ? lang === 'ru'
                             ? 'кольцевой'
@@ -431,7 +431,7 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                             : 'segmented'}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 text-[11px] text-slate-600 dark:text-slate-400 truncate max-w-[160px]">
+                    <td className="px-3 py-2.5 text-xs text-slate-600 dark:text-slate-400 truncate max-w-[160px]">
                       {item.path}
                     </td>
                   </tr>
@@ -446,7 +446,7 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                 <td className="px-3 py-2 font-bold text-[#00646E] dark:text-[#22C4D6]">
                   {formatCompactSize(totalStorageUsedMb, lang)} ({storageOccupancyPct.toFixed(1)}%)
                 </td>
-                <td colSpan={2} className="px-3 py-2 text-right text-[11px] text-slate-600 dark:text-slate-400">
+                <td colSpan={2} className="px-3 py-2 text-right text-xs text-slate-600 dark:text-slate-400">
                   {totalSegmentsAcrossAllLogs} / {maxAllowedTotalSegments} {lang === 'ru' ? 'сегм.' : 'segs'}
                 </td>
               </tr>

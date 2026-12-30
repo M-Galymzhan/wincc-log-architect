@@ -36,7 +36,7 @@ const nextConfig: NextConfig = {
   async redirects() {
     // Before v3.0.0 the English version was "?lang=en", and search engines still show such addresses
     const english = [{ type: 'query' as const, key: 'lang', value: 'en' }];
-    return ['', '/unified', '/comfort', '/professional', '/master-tags', '/wincc-log-retention'].flatMap((route) => [
+    return ['', '/unified', '/comfort', '/professional', '/master-tags', '/wincc-log-retention', '/unified-sd-card-full'].flatMap((route) => [
       { source: route || '/', has: english, destination: `/en${route}`, permanent: true },
       { source: route || '/', destination: `/ru${route}`, permanent: true },
     ]);

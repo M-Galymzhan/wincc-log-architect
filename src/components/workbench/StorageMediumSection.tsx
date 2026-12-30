@@ -221,14 +221,14 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
                     <div className="text-xs font-semibold truncate">
                       {lang === 'ru' ? opt.labelRu : opt.labelEn}
                     </div>
-                    <div className="text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400">
+                    <div className="text-xs font-mono num-tabular text-slate-600 dark:text-slate-400">
                       {opt.cycles}
                     </div>
                   </button>
                 );
               })}
             </div>
-            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               {currentArticle.verifiedSiemensMlfb
                 ? lang === 'ru'
                   ? 'Siemens не публикует ресурс этого носителя. Срок службы ниже считается по выбранному классу и остаётся оценкой.'
@@ -253,13 +253,13 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               {lang === 'ru' ? currentArticle.descriptionRu : currentArticle.descriptionEn}
             </p>
-            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               {lang === 'ru' ? 'Применение: ' : 'Recommended for: '}
               <span className="font-medium text-slate-800 dark:text-slate-200">
                 {getArticleRecommendation(currentArticle, lang)}
               </span>
             </p>
-            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
               <span className="text-slate-600 dark:text-slate-400">
                 {lang === 'ru' ? 'Путь в TIA Portal:' : 'TIA Portal path:'}
               </span>

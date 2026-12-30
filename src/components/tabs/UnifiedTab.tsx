@@ -73,7 +73,11 @@ import { convertToUnifiedTags, ParsedTagItem, resolveImportedLogs } from '../../
 import { buildBulkRows } from '../../lib/bulkTags';
 import { DEFAULT_ONCHANGE_RATE } from '../../lib/calculator/loggingRates';
 import { getEffectiveNandClass } from '../../lib/calculator/flashEndurance';
-import { getSqlDatabaseLimitGb } from '../../lib/calculator/siemensLimits';
+import {
+  ASSUMED_ALARM_TEXT_CHARS,
+  getSqlDatabaseLimitGb,
+  unifiedAlarmEntryBytes,
+} from '../../lib/calculator/siemensLimits';
 import { resolveLogId } from '../../lib/calculator/common';
 import { importToast } from '../ImportTagsModal';
 import { StarterNotice } from '../workbench/StarterNotice';
@@ -289,6 +293,23 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         lang === 'ru'
           ? `Настройки на ${input.retentionDays} дн применены`
           : `Settings for ${input.retentionDays} d applied`
+      );
+
+    const handleSaveLimits = (limits: Record<string, number>) =>
+      applyConfig(
+        (prev) => ({
+          ...prev,
+          dataLogs: (prev.dataLogs || dataLogs).map((log) => ({ ...log, tiaMaxLogMb: limits[log.id] })),
+          alarmLogs: (prev.alarmLogs || alarmLogs).map((log) => ({ ...log, tiaMaxLogMb: limits[log.id] })),
+          auditTiaMaxLogMb: limits.audit_trail,
+        }),
+        Object.keys(limits).length > 0
+          ? lang === 'ru'
+            ? 'Пределы журналов сохранены в проекте'
+            : 'Log limits saved to the project'
+          : lang === 'ru'
+            ? 'Пределы журналов убраны'
+            : 'Log limits removed'
       );
 
     const handleResetLogOverrides = () => {
@@ -601,12 +622,12 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {formatCompactSize(m.totalMb, lang)}
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="text-xs text-slate-600 dark:text-slate-400">
                   {formatRate(m.ratePerSec)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
                 </div>
                 {m.hasSmoothing && (
                   <div
-                    className="text-[11px] text-emerald-700 dark:text-emerald-400"
+                    className="text-xs text-emerald-700 dark:text-emerald-400"
                     title={
                       lang === 'ru'
                         ? 'Оценка: доля записей после сглаживания и пределов зависит от шума сигнала'
@@ -723,7 +744,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           <div className="workbench-panel p-2.5 flex items-center justify-between gap-2">
             <label
               htmlFor="unified-kpi-focus"
-              className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 shrink-0"
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0"
             >
               {lang === 'ru' ? 'Фокус KPI:' : 'KPI focus:'}
             </label>
@@ -810,9 +831,9 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             {/* Compact per-log breakdown inside the right KPI rail */}
             {activeLogItems.length > 0 && (
               <div className="workbench-panel p-3 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                   <span>{lang === 'ru' ? 'Разбивка по журналам (клик для фокуса)' : 'Per-Log Summary (click to focus)'}</span>
-                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                  <span className="font-mono whitespace-nowrap text-slate-500 dark:text-slate-400">
                     {lang === 'ru' ? 'Сегм. / Всего' : 'Seg / Total'}
                   </span>
                 </div>
@@ -1111,7 +1132,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                       key={p.days}
                       type="button"
                       onClick={() => setConfig((prev) => ({ ...prev, retentionDays: p.days }))}
-                      className={`min-h-[26px] px-2 py-0.5 rounded text-[11px] font-mono num-tabular border cursor-pointer ${
+                      className={`min-h-[26px] px-2 py-0.5 rounded text-xs font-mono num-tabular border cursor-pointer ${
                         config.retentionDays === p.days
                           ? 'border-[#00646E] bg-[#00646E] text-white'
                           : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
@@ -1459,6 +1480,25 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             onChangeAudit={(include, entries) =>
               setConfig((prev) => ({ ...prev, includeAudit: include, auditEntriesPerDay: entries }))
             }
+            alarmText={{
+              chars: config.alarmTextChars ?? ASSUMED_ALARM_TEXT_CHARS,
+              languages: config.alarmLanguages ?? 1,
+              cyrillic: Boolean(config.alarmCyrillic),
+            }}
+            alarmEntryBytes={unifiedAlarmEntryBytes(currentBackend, {
+              chars: config.alarmTextChars,
+              languages: config.alarmLanguages,
+              cyrillic: config.alarmCyrillic,
+            })}
+            isMssql={currentBackend === 'mssql'}
+            onChangeAlarmText={(text) =>
+              setConfig((prev) => ({
+                ...prev,
+                alarmTextChars: text.chars,
+                alarmLanguages: text.languages,
+                alarmCyrillic: text.cyrillic || undefined,
+              }))
+            }
             onResetAllOverrides={handleResetLogOverrides}
           />
         </WorkbenchLayout>
@@ -1527,6 +1567,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             logItems={result.logItems}
             storageSizeGb={config.storageSizeGb}
             lang={lang}
+            onSave={handleSaveLimits}
           />
         )}
 

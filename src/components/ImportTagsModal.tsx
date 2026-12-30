@@ -208,7 +208,7 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
               <div className="text-left">
                 <div className="text-xs font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
                   <span>{parseResult.filename}</span>
-                  <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                  <span className="text-[11px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                     {parseResult.format}
                   </span>
                 </div>
@@ -368,7 +368,7 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
                           {String(tag.tia?.DataType ?? tag.dataType)}
                         </td>
                         <td className="p-2.5">
-                          <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+                          <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
                             {tag.mode === 'cyclic'
                               ? 'Cyclic'
                               : tag.mode === 'ondemand'
