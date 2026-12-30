@@ -34,6 +34,10 @@ def check(condition: bool, name: str, details: str = "") -> None:
     print(f"[{'PASS' if condition else 'FAIL'}] {name}{f': {details}' if details and not condition else ''}")
     if not condition:
         failures.append(f"{name}: {details}" if details else name)
+    if not condition and os.environ.get("GITHUB_ACTIONS"):
+        # An annotation is readable without signing in, the log is not
+        text = f"{name}: {details}"[:600].replace("%", "%25").replace("\r", "").replace("\n", " | ")
+        print(f"::error title=Browser check::{text}")
 
 
 @contextmanager
@@ -462,6 +466,11 @@ def check_tia_project(page: Page) -> None:
         page.wait_for_timeout(200)
         box = first_name(page).evaluate("e => [e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth, e.clientHeight]")
         check(box[0] <= 1 and box[1] <= 1, f"long tag name is fully visible at {width}px", str(box))
+        # Chromium on Linux draws wider letters: 6.7 px here against 6.1 px on Windows
+        rounded = first_name(page).evaluate(
+            "e => { e.style.letterSpacing = '0.1px'; const over = e.scrollHeight - e.clientHeight; e.style.letterSpacing = ''; return over; }"
+        )
+        check(rounded <= 1, f"long tag name fits with wider letters at {width}px", str(rounded))
         heights = page.evaluate("[...document.querySelectorAll('tr[data-card]')].map(r => Math.round(r.offsetHeight))")
         check(max(heights) - min(heights) <= 1, f"a long name keeps the row height at {width}px", str(heights))
         first_name(page).scroll_into_view_if_needed()

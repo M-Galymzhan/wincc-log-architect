@@ -27,7 +27,7 @@ export const TagIdentityCell: React.FC<TagIdentityCellProps> = ({
   description,
   onChange,
 }) => (
-  <div className="min-w-[180px] py-0.5">
+  <div className="min-w-[188px] py-0.5">
     {/* A long name wraps to a second line inside the same height, so TAG_ROW_HEIGHT holds */}
     <textarea
       rows={1}
@@ -40,7 +40,7 @@ export const TagIdentityCell: React.FC<TagIdentityCellProps> = ({
       onChange={(e) => onChange({ name: e.target.value.replace(/[\r\n]+/g, '') })}
       aria-label={lang === 'ru' ? 'Имя тега' : 'Tag name'}
       className={`${INPUT_CLASS} h-7 resize-none break-all ${
-        (name?.length ?? 0) > ONE_LINE_CHARS ? 'pr-0 text-[11px] leading-[13px] tracking-tight [scrollbar-width:none]' : 'overflow-hidden py-[5px] text-xs leading-4'
+        (name?.length ?? 0) > ONE_LINE_CHARS ? 'pr-0 text-[11px] leading-[13px] tracking-[-0.5px] [scrollbar-width:none]' : 'overflow-hidden py-[5px] text-xs leading-4'
       } font-mono font-semibold text-slate-900 dark:text-slate-100 placeholder:font-normal placeholder:text-slate-500 dark:placeholder:text-slate-400`}
     />
     <input

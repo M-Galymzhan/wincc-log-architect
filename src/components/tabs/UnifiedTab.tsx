@@ -498,7 +498,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         {
           key: 'identity',
           header: lang === 'ru' ? 'Имя и описание тега' : 'Tag name and description',
-          widthClass: 'min-w-[180px]',
+          widthClass: 'min-w-[188px]',
           render: (tag) => (
             <TagIdentityCell
               lang={lang}
