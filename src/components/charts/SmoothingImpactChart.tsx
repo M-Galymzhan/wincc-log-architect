@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Language } from '../../lib/types';
+import { formatRate, rateUnit } from '../../lib/calculator/sizingHelpers';
 
 interface SmoothingImpactChartProps {
   rawRatePerSec: number;
@@ -47,7 +48,7 @@ export const SmoothingImpactChart: React.FC<SmoothingImpactChartProps> = React.m
             fill="currentColor"
             className="text-slate-700 dark:text-slate-300"
           >
-            {rawRatePerSec.toFixed(1)}/s
+            {formatRate(rawRatePerSec)} {rateUnit(lang)}
           </text>
 
           <text x={0} y={37} fontSize="10" fontWeight="600" fill="currentColor" className="text-slate-900 dark:text-slate-100">
@@ -71,7 +72,7 @@ export const SmoothingImpactChart: React.FC<SmoothingImpactChartProps> = React.m
             fill="currentColor"
             className="text-slate-900 dark:text-slate-100"
           >
-            {effectiveRatePerSec.toFixed(1)}/s
+            {formatRate(effectiveRatePerSec)} {rateUnit(lang)}
           </text>
         </svg>
       </div>

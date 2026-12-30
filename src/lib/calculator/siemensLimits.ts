@@ -126,6 +126,9 @@ export const SQLITE_SEGMENT_STEP_MB = 4;
 
 export const UNIFIED_MIN_LOGGING_CYCLE_SEC = 0.5;
 
+/** "Maximum log size" of a new data or alarm log, read from TIA Portal V19 (MTP1000 Unified Comfort). */
+export const TIA_DEFAULT_MAX_LOG_MB = 1000;
+
 /** Unified Basic: a log and a segment may not be larger than this. */
 export const UNIFIED_BASIC_MAX_LOG_MB = 50;
 

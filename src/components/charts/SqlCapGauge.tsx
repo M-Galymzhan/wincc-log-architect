@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Language } from '../../lib/types';
+import { formatCapacity } from '../../lib/calculator/sizingHelpers';
 
 interface SqlCapGaugeProps {
   maxSegmentMdfGb: number;
@@ -49,7 +50,7 @@ export const SqlCapGauge: React.FC<SqlCapGaugeProps> = React.memo(
                     : 'text-emerald-700 dark:text-emerald-400'
                 }`}
               >
-                {maxSegmentMdfGb.toFixed(2)} / {limitGb} GB
+                {maxSegmentMdfGb.toFixed(2)} / {formatCapacity(limitGb, lang)}
               </span>
             </div>
             <svg
@@ -57,7 +58,7 @@ export const SqlCapGauge: React.FC<SqlCapGaugeProps> = React.memo(
               preserveAspectRatio="none"
               className="w-full h-2.5 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-800"
               role="img"
-              aria-label={`Max MDF segment ${maxSegmentMdfGb.toFixed(2)} of ${limitGb} GB`}
+              aria-label={`Max MDF: ${maxSegmentMdfGb.toFixed(2)} / ${formatCapacity(limitGb, lang)}`}
             >
               <rect
                 x={0}

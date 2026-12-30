@@ -4,6 +4,7 @@ import {
   formatTiaDaysSpan,
   formatSegmentHuman,
   formatCompactSize,
+  formatCapacity,
   isValidTiaAsciiName,
   getStorageMountPath,
   estimateMaxRetentionDays,
@@ -44,10 +45,14 @@ describe('sizingHelpers formatting and validation', () => {
   });
 
   it('formats compact sizes across MB and GB', () => {
-    expect(formatCompactSize(0)).toBe('0 MB');
-    expect(formatCompactSize(3.45)).toBe('3.5 MB');
-    expect(formatCompactSize(256.4)).toBe('256 MB');
-    expect(formatCompactSize(2048)).toBe('2.00 GB');
+    expect(formatCompactSize(0, 'en')).toBe('0 MB');
+    expect(formatCompactSize(3.45, 'en')).toBe('3.5 MB');
+    expect(formatCompactSize(256.4, 'en')).toBe('256 MB');
+    expect(formatCompactSize(2048, 'en')).toBe('2.00 GB');
+    expect(formatCompactSize(256.4, 'ru')).toBe('256 МБ');
+    expect(formatCompactSize(2048, 'ru')).toBe('2.00 ГБ');
+    expect(formatCapacity(32, 'ru')).toBe('32 ГБ');
+    expect(formatCapacity(2048, 'en')).toBe('2 TB');
   });
 
   it('validates TIA Portal ASCII log names', () => {

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Language } from '../../lib/types';
+import { formatCompactSize } from '../../lib/calculator/sizingHelpers';
 
 export interface StorageSlice {
   id: string;
@@ -17,11 +18,6 @@ interface StorageBreakdownBarProps {
   lang: Language;
   titleRu?: string;
   titleEn?: string;
-}
-
-function formatSize(mb: number): string {
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-  return `${mb.toFixed(mb >= 10 ? 0 : 1)} MB`;
 }
 
 /**
@@ -50,7 +46,7 @@ export const StorageBreakdownBar: React.FC<StorageBreakdownBarProps> = React.mem
       return seg;
     });
 
-    const summaryAria = `${lang === 'ru' ? titleRu : titleEn}: ${formatSize(totalUsedMb)} / ${formatSize(safeCap)} (${occupancyPct.toFixed(1)}%)`;
+    const summaryAria = `${lang === 'ru' ? titleRu : titleEn}: ${formatCompactSize(totalUsedMb, lang)} / ${formatCompactSize(safeCap, lang)} (${occupancyPct.toFixed(1)}%)`;
 
     return (
       <div className="space-y-2.5">
@@ -67,7 +63,7 @@ export const StorageBreakdownBar: React.FC<StorageBreakdownBarProps> = React.mem
                 : 'text-emerald-700 dark:text-emerald-400'
             }`}
           >
-            {formatSize(totalUsedMb)} / {formatSize(safeCap)} ({occupancyPct.toFixed(1)}%)
+            {formatCompactSize(totalUsedMb, lang)} / {formatCompactSize(safeCap, lang)} ({occupancyPct.toFixed(1)}%)
           </span>
         </div>
 
@@ -113,7 +109,7 @@ export const StorageBreakdownBar: React.FC<StorageBreakdownBarProps> = React.mem
                 {lang === 'ru' ? s.labelRu : s.labelEn}:
               </span>
               <span className="font-mono num-tabular font-medium text-slate-900 dark:text-slate-100">
-                {formatSize(s.mb)}
+                {formatCompactSize(s.mb, lang)}
               </span>
             </div>
           ))}
@@ -127,7 +123,7 @@ export const StorageBreakdownBar: React.FC<StorageBreakdownBarProps> = React.mem
                 {lang === 'ru' ? 'Свободно' : 'Free'}:
               </span>
               <span className="font-mono num-tabular text-slate-700 dark:text-slate-300">
-                {formatSize(Math.max(0, safeCap - totalUsedMb))}
+                {formatCompactSize(Math.max(0, safeCap - totalUsedMb), lang)}
               </span>
             </div>
           )}

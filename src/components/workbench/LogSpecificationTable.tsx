@@ -10,6 +10,7 @@ import {
 } from '../../lib/types';
 import {
   formatCompactSize,
+  formatGb,
   formatSegmentHuman,
   formatTiaDaysSpan,
   formatTiaTimeSpan,
@@ -168,8 +169,8 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                       >
                         <span>
                           {isMssql && item.segmentMdfGb !== undefined
-                            ? `${item.segmentMdfGb.toFixed(2)} GB`
-                            : `${item.sqliteSegmentMb.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} MB`}
+                            ? formatGb(item.segmentMdfGb, lang)
+                            : `${item.sqliteSegmentMb.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} ${lang === 'ru' ? 'МБ' : 'MB'}`}
                         </span>
                         {copiedId === `seg-${item.id}` ? (
                           <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
@@ -190,7 +191,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                             : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1524] text-slate-900 dark:text-slate-100 hover:border-[#00646E]'
                         }`}
                       >
-                        <span>{formatCompactSize(item.totalLogMb)}</span>
+                        <span>{formatCompactSize(item.totalLogMb, lang)}</span>
                         {copiedId === `log-${item.id}` ? (
                           <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                         ) : (
@@ -198,7 +199,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                         )}
                       </button>
                       <div className="text-[11px] font-mono num-tabular text-slate-600 dark:text-slate-400 mt-0.5">
-                        {Math.round(item.totalLogMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} MB ({item.storageOccupancyPct.toFixed(1)}%)
+                        {Math.round(item.totalLogMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} {lang === 'ru' ? 'МБ' : 'MB'} ({item.storageOccupancyPct.toFixed(1)}%)
                       </div>
                     </td>
 
@@ -259,11 +260,11 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                 <td colSpan={3} className="px-3 py-2 font-sans font-semibold text-slate-800 dark:text-slate-200">
                   {lang === 'ru' ? 'Итого по всем активным журналам' : 'Total across all enabled logs'}
                   {isMssql && sqlLdfGb > 0
-                    ? ` (+ LDF ${sqlLdfGb.toFixed(2)} GB)`
+                    ? ` (+ LDF ${formatGb(sqlLdfGb, lang)})`
                     : ''}
                 </td>
                 <td className="px-3 py-2 font-bold text-[#00646E] dark:text-[#22C4D6]">
-                  {formatCompactSize(totalStorageUsedMb)} ({storageOccupancyPct.toFixed(1)}%)
+                  {formatCompactSize(totalStorageUsedMb, lang)} ({storageOccupancyPct.toFixed(1)}%)
                 </td>
                 <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">{mountPath}</td>
                 <td colSpan={2} className="px-3 py-2 text-right whitespace-nowrap">
@@ -396,10 +397,10 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
-                        {formatCompactSize(item.totalLogMb)}
+                        {formatCompactSize(item.totalLogMb, lang)}
                       </div>
                       <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                        {formatCompactSize(item.fileSizeMb)} / {lang === 'ru' ? 'сегмент' : 'segment'}
+                        {formatCompactSize(item.fileSizeMb, lang)} / {lang === 'ru' ? 'сегмент' : 'segment'}
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
@@ -443,7 +444,7 @@ export const ComfortLogSpecTable: React.FC<ComfortLogSpecTableProps> = React.mem
                   {lang === 'ru' ? 'Итого по всем активным журналам' : 'Total across all enabled logs'}
                 </td>
                 <td className="px-3 py-2 font-bold text-[#00646E] dark:text-[#22C4D6]">
-                  {formatCompactSize(totalStorageUsedMb)} ({storageOccupancyPct.toFixed(1)}%)
+                  {formatCompactSize(totalStorageUsedMb, lang)} ({storageOccupancyPct.toFixed(1)}%)
                 </td>
                 <td colSpan={2} className="px-3 py-2 text-right text-[11px] text-slate-600 dark:text-slate-400">
                   {totalSegmentsAcrossAllLogs} / {maxAllowedTotalSegments} {lang === 'ru' ? 'сегм.' : 'segs'}

@@ -387,6 +387,81 @@ def check_unified(browser) -> None:
         page.get_by_text(re.compile("Подобран оптимальный сегмент")).wait_for()
 
 
+def check_plan(browser) -> None:
+    with scenario(browser, "plan unified") as page:
+        open_page(page, "/ru/unified")
+        before = rail(page)
+        page.get_by_role("button", name="Подобрать под срок").click()
+        dialog = page.get_by_role("dialog")
+        result = dialog.locator("#plan-result")
+        dialog.get_by_role("radio").nth(1).check()
+        dialog.locator("#plan-count").fill("100")
+        dialog.locator("#plan-retention").fill("90")
+        page.wait_for_timeout(200)
+        text = result.inner_text()
+        check("писать реже" in text and "носитель от" in text, "plan slows the cycle and names the medium", text[:200])
+        page.screenshot(path=ARTIFACT_DIR / "plan_unified.png")
+        dialog.locator("#plan-count").fill("6000")
+        page.wait_for_timeout(200)
+        apply = dialog.get_by_role("button", name=re.compile("применить", re.I))
+        check("не удалось" in result.inner_text() and apply.is_disabled(), "impossible plan cannot be applied")
+        dialog.locator("#plan-count").fill("100")
+        page.wait_for_timeout(200)
+        apply.click()
+        dialog.wait_for(state="detached")
+        check(page.locator("#unified-retention-days").input_value() == "90", "plan sets the retention")
+        check("100 тегов" in rail(page), "plan replaces the tags", rail(page)[:200])
+        undo(page)
+        check(rail(page) == before, "plan is undone in one step")
+
+        page.get_by_role("button", name="Проверить, заполнится ли носитель").click()
+        dialog = page.get_by_role("dialog")
+        page.select_option("#storage-medium-unified", "sd_32g_indoor", force=True)
+        check("поместятся" in dialog.locator("#limit-result").inner_text(), "limits of 1000 MB fit a 32 GB card")
+        dialog.locator("input").first.fill("40000")
+        page.wait_for_timeout(200)
+        check("может заполниться" in dialog.locator("#limit-result").inner_text(), "limits larger than the card are reported")
+        page.screenshot(path=ARTIFACT_DIR / "limit_check.png")
+        dialog.locator("input").first.fill("1")
+        page.wait_for_timeout(200)
+        check("весь срок не сохранят" in dialog.inner_text() and "Предел мал" in dialog.inner_text(), "limit that is too small is reported")
+        dialog.get_by_role("button", name="Подставить расчётные").click()
+        check("Предел мал" not in dialog.inner_text(), "calculated sizes are accepted")
+
+    with scenario(browser, "plan comfort") as page:
+        open_page(page, "/en/comfort")
+        page.get_by_role("button", name="Find settings for a retention").click()
+        dialog = page.get_by_role("dialog")
+        dialog.locator("#plan-retention").fill("30")
+        page.wait_for_timeout(200)
+        check(not CYRILLIC.search(dialog.inner_text()), "English plan has no Russian text")
+        page.screenshot(path=ARTIFACT_DIR / "plan_comfort.png")
+        dialog.get_by_role("button", name="Apply", exact=True).click()
+        page.wait_for_timeout(200)
+        text = rail(page)
+        check("30 d" in text and "Critical:" not in text, "Comfort plan keeps the whole period", text[:300])
+
+    with scenario(browser, "plan phone", viewport={"width": 360, "height": 780}, has_touch=True, is_mobile=True) as page:
+        for path, button in (("/ru/unified", "Подобрать под срок"), ("/ru/unified", "Проверить, заполнится ли носитель"), ("/ru/comfort", "Подобрать под срок")):
+            open_page(page, path)
+            page.get_by_role("button", name=button).click()
+            dialog = page.get_by_role("dialog")
+            dialog.wait_for()
+            page.wait_for_timeout(300)
+            cut = dialog.evaluate(
+                "d => [...d.querySelectorAll('*')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).length"
+            )
+            check(cut == 0, f"{path} «{button}» fits a phone", str(cut))
+            page.screenshot(path=ARTIFACT_DIR / f"phone_{path[4:]}_{len(button)}.png")
+
+    with scenario(browser, "units") as page:
+        for section in SECTIONS[1:]:
+            open_page(page, f"/ru{section}")
+            text = page.locator("aside").inner_text()
+            mixed = re.findall(r"\d ?(?:MB|GB|TB|Mbps|Kbps|/s)\b", text)
+            check(not mixed, f"{section} summary uses Russian units", ", ".join(mixed[:5]))
+
+
 def check_master(browser) -> None:
     with scenario(browser, "master tags") as page:
         open_page(page, "/ru/master-tags")
@@ -670,6 +745,7 @@ def main() -> None:
         check_share,
         check_starter,
         check_unified,
+        check_plan,
         check_master,
         check_offline,
         check_mobile,

@@ -252,7 +252,7 @@ export const BulkAddModal: React.FC<BulkAddModalProps> = ({
               }
             }}
             min={0.01}
-            unit="s"
+            unit={lang === 'ru' ? 'с' : 's'}
             disabled={mode === 'onchange'}
           />
         </div>

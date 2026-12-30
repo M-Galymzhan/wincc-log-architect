@@ -29,7 +29,7 @@ What it does:
 - estimates Flash lifespan, network load and alarm load (ISA-18.2)
 - works without internet after the first visit; nothing leaves your browser
 
-What it does not do: the TIA tag file has no logging settings, so you still create the logs themselves in TIA Portal. The tool shows the values to enter.
+The TIA tag file has no logging settings. For WinCC Unified the tool generates a TIA Openness script that creates the logs and logging tags in an open V19 project (tested with an MTP1000 Unified Comfort). For Comfort you still create the logs yourself; the tool shows the values to enter.
 
 Every limit has a link to its source. Values Siemens does not publish are marked as estimates.
 
@@ -61,7 +61,7 @@ The limits follow the Siemens documentation, and the tool lists the source of ea
 - WinCC Unified: entries 109782859 (V17) and 109768002 (V18), performance features V20, readme V21
 - Segments connected to the SQL Server: entry 34473263 (written for PCS 7)
 
-HMI tags can be imported from a TIA Portal export and written back to an .xlsx file. I tested the import of that file in TIA Portal V19 with Unified and Comfort panels. The logs themselves still have to be configured in TIA Portal.
+HMI tags can be imported from a TIA Portal export and written back to an .xlsx file. I tested the import of that file in TIA Portal V19 with Unified and Comfort panels. For WinCC Unified a TIA Openness script creates the logs and logging tags in V19 (tested with an MTP1000 Unified Comfort). Comfort logs still have to be configured in TIA Portal.
 
 Values that are not published, such as the endurance of the 32 GB card, are marked as estimates.
 

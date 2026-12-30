@@ -44,12 +44,32 @@ export function formatSegmentHuman(hours: number, lang: Language): string {
   return lang === 'ru' ? `${d} дн ${h} ч` : `${d} d ${h} h`;
 }
 
-export function formatCompactSize(mb: number): string {
-  if (!Number.isFinite(mb) || mb <= 0) return '0 MB';
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-  if (mb >= 10) return `${Math.round(mb)} MB`;
-  if (mb >= 0.1) return `${mb.toFixed(1)} MB`;
-  return `${mb.toFixed(2)} MB`;
+const UNITS = {
+  ru: { mb: 'МБ', gb: 'ГБ', tb: 'ТБ', rate: 'зап/с' },
+  en: { mb: 'MB', gb: 'GB', tb: 'TB', rate: 'rec/s' },
+} as const;
+
+export function formatCompactSize(mb: number, lang: Language): string {
+  const unit = UNITS[lang];
+  if (!Number.isFinite(mb) || mb <= 0) return `0 ${unit.mb}`;
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} ${unit.gb}`;
+  if (mb >= 10) return `${Math.round(mb)} ${unit.mb}`;
+  if (mb >= 0.1) return `${mb.toFixed(1)} ${unit.mb}`;
+  return `${mb.toFixed(2)} ${unit.mb}`;
+}
+
+/** Calculated size in gigabytes, always with two digits. */
+export function formatGb(gb: number, lang: Language): string {
+  return `${gb.toFixed(2)} ${UNITS[lang].gb}`;
+}
+
+/** Capacity of a medium as it is sold: "32 GB", "1 TB". */
+export function formatCapacity(gb: number, lang: Language): string {
+  return gb >= 1024 ? `${gb / 1024} ${UNITS[lang].tb}` : `${gb} ${UNITS[lang].gb}`;
+}
+
+export function rateUnit(lang: Language): string {
+  return UNITS[lang].rate;
 }
 
 /**
@@ -87,7 +107,7 @@ export function estimateMaxRetentionDays(
   return days >= 1 ? days : null;
 }
 
-const STANDARD_SEGMENT_CANDIDATES_H = [1, 2, 4, 6, 8, 12, 24, 48, 72, 168, 336, 720];
+export const STANDARD_SEGMENT_CANDIDATES_H = [1, 2, 4, 6, 8, 12, 24, 48, 72, 168, 336, 720];
 
 /**
  * Auto-selects the cleanest standard segment duration (in hours) for WinCC Unified

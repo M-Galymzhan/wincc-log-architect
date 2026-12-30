@@ -24,11 +24,15 @@ import { getUnifiedModelSpecs } from '../../lib/calculator/unifiedEngine';
 import {
   estimateMaxRetentionDays,
   estimateUnifiedTagRowMetrics,
+  formatCapacity,
   formatCompactSize,
+  formatGb,
   formatRate,
+  formatSegmentHuman,
   formatTiaDaysSpan,
   formatTiaTimeSpan,
   getStorageMountPath,
+  rateUnit,
   recommendUnifiedSegmentHours,
 } from '../../lib/calculator/sizingHelpers';
 import { TrafficGauge } from '../TrafficGauge';
@@ -36,6 +40,9 @@ import { NetworkBandwidthCard } from '../NetworkBandwidthCard';
 import { BulkAddModal } from '../BulkAddModal';
 import { BulkAddAlarmModal } from '../BulkAddAlarmModal';
 import { ConfirmModal } from '../ConfirmModal';
+import { LogLimitModal } from '../LogLimitModal';
+import { SizingPlanModal, type PlanInput } from '../SizingPlanModal';
+import { planUnified, type SizingPlan } from '../../lib/calculator/sizingPlan';
 import { ImportTagsModal } from '../ImportTagsModal';
 import { ExportTiaDropdown } from '../ExportTiaDropdown';
 import { OpennessScriptModal } from '../OpennessScriptModal';
@@ -72,7 +79,7 @@ import { importToast } from '../ImportTagsModal';
 import { StarterNotice } from '../workbench/StarterNotice';
 import { createDefaultUnifiedTags, createDefaultUnifiedConfig } from '../../lib/projectDefaults';
 import { isStarterList, withoutStarterAlarms } from '../../lib/starterExample';
-import { Plus, Trash2, Layers, Bell, Cpu, Upload, Database, Wand2 } from 'lucide-react';
+import { Plus, Trash2, Layers, Bell, Cpu, Upload, Database, Wand2, Target } from 'lucide-react';
 
 interface UnifiedTabProps {
   tags: UnifiedTag[];
@@ -140,6 +147,8 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
     const [isBulkAlarmModalOpen, setIsBulkAlarmModalOpen] = useState(false);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
     const [isScriptModalOpen, setIsScriptModalOpen] = useState(false);
+    const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
+    const [isLimitModalOpen, setIsLimitModalOpen] = useState(false);
     const [confirmState, setConfirmState] = useState<{
       open: boolean;
       kind: 'clear_tags' | 'clear_alarms';
@@ -246,6 +255,41 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           : `Optimal segment applied: ${formatTiaTimeSpan(optimal)} (${optimal} h)`,
         'success');
     };
+
+    const buildPlan = useCallback(
+      (input: PlanInput) =>
+        planUnified(
+          input.source === 'project'
+            ? tags
+            : [
+                {
+                  id: 'plan_tags',
+                  name: 'Process_Value',
+                  description: '',
+                  mode: 'cyclic',
+                  cycleSec: input.cycleSec,
+                  entriesPerSec: 1 / input.cycleSec,
+                  count: input.count,
+                  dataType: input.dataType,
+                  dataLogId: dataLogs[0]?.id,
+                },
+              ],
+          { ...config, dataLogs, alarmLogs, retentionDays: input.retentionDays }
+        ),
+      [tags, config, dataLogs, alarmLogs]
+    );
+    const handleApplyPlan = (plan: SizingPlan<UnifiedTag, UnifiedConfig>, input: PlanInput) =>
+      onApply(
+        (project) => ({
+          ...project,
+          unifiedTags:
+            input.source === 'quick' ? plan.tags.map((tag) => ({ ...tag, id: createId('ut') })) : plan.tags,
+          unifiedConfig: plan.config,
+        }),
+        lang === 'ru'
+          ? `Настройки на ${input.retentionDays} дн применены`
+          : `Settings for ${input.retentionDays} d applied`
+      );
 
     const handleResetLogOverrides = () => {
       applyConfig((prev) => ({
@@ -485,7 +529,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 ariaLabel={lang === 'ru' ? 'Цикл опроса в секундах' : 'Cycle in seconds'}
                 value={tag.cycleSec}
                 min={0.01}
-                unit="s"
+                unit={lang === 'ru' ? 'с' : 's'}
                 onChange={(val) =>
                   handleUpdateTag(tag.id, {
                     cycleSec: val,
@@ -499,7 +543,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 ariaLabel={lang === 'ru' ? 'Записей в секунду' : 'Entries per second'}
                 value={tag.entriesPerSec}
                 min={0}
-                unit="/s"
+                unit={lang === 'ru' ? '/с' : '/s'}
                 onChange={(val) => handleUpdateTag(tag.id, { entriesPerSec: val })}
               />
             ),
@@ -555,7 +599,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             return (
               <div className="font-mono num-tabular text-right leading-tight">
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
-                  {formatCompactSize(m.totalMb)}
+                  {formatCompactSize(m.totalMb, lang)}
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-400">
                   {formatRate(m.ratePerSec)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
@@ -635,7 +679,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       [selectedKpiLogId, activeLogItems]
     );
 
-    const primaryFootprint = formatCompactSize(result.totalStorageUsedMb);
+    const primaryFootprint = formatCompactSize(result.totalStorageUsedMb, lang);
 
     const maxFitDays = useMemo(() => {
       // Logs with their own retention do not follow the global setting
@@ -696,7 +740,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               </option>
               {activeLogItems.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.name} ({formatCompactSize(l.sqliteSegmentMb)}/seg)
+                  {l.name} ({formatCompactSize(l.sqliteSegmentMb, lang)}/seg)
                 </option>
               ))}
             </select>
@@ -708,8 +752,8 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             <KpiMetricCard
               lang={lang}
               label={`${focusedLog.name} (${lang === 'ru' ? 'Max log size' : 'Max log size'})`}
-              value={formatCompactSize(focusedLog.totalLogMb)}
-              sublabel={`${Math.round(focusedLog.totalLogMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} MB (${focusedLog.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'карты' : 'of medium'})`}
+              value={formatCompactSize(focusedLog.totalLogMb, lang)}
+              sublabel={`${Math.round(focusedLog.totalLogMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} ${lang === 'ru' ? 'МБ' : 'MB'} (${focusedLog.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'карты' : 'of medium'})`}
               status={focusedLog.expressSegmentExceeded || focusedLog.logLimitExceeded ? 'critical' : 'safe'}
               copyText={String(Math.ceil(focusedLog.totalLogMb))}
             />
@@ -718,7 +762,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               items={[
                 {
                   label: 'Max segment',
-                  value: formatCompactSize(focusedLog.sqliteSegmentMb),
+                  value: formatCompactSize(focusedLog.sqliteSegmentMb, lang),
                   tone: 'accent',
                 },
                 {
@@ -751,7 +795,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                     : 'Total Archive Footprint (SQLite)'
               }
               value={primaryFootprint}
-              sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${config.storageSizeGb} GB · ${formatPlural(result.totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}${
+              sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${formatCapacity(config.storageSizeGb, lang)} · ${formatPlural(result.totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}${
                 maxFitDays
                   ? lang === 'ru'
                     ? ` · макс. ~${maxFitDays} дн.`
@@ -785,11 +829,11 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                       </span>
                       <span className="font-mono num-tabular shrink-0 flex items-center gap-1.5">
                         <span className="text-[#00646E] dark:text-[#22C4D6] font-semibold">
-                          {formatCompactSize(item.sqliteSegmentMb)}
+                          {formatCompactSize(item.sqliteSegmentMb, lang)}
                         </span>
                         <span className="text-slate-400">/</span>
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          {formatCompactSize(item.totalLogMb)}
+                          {formatCompactSize(item.totalLogMb, lang)}
                         </span>
                       </span>
                     </button>
@@ -802,7 +846,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               items={[
                 {
                   label: lang === 'ru' ? 'Самый большой сегмент' : 'Largest segment',
-                  value: formatCompactSize(result.sqliteSegmentMb),
+                  value: formatCompactSize(result.sqliteSegmentMb, lang),
                   tone: 'accent',
                 },
                 {
@@ -832,7 +876,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                       : lang === 'ru'
                         ? 'Ресурс Flash'
                         : 'Flash Lifespan',
-                  value: currentBackend === 'mssql' ? `${result.sqlLdfGb.toFixed(2)} GB` : flashValueText,
+                  value: currentBackend === 'mssql' ? formatGb(result.sqlLdfGb, lang) : flashValueText,
                   tone:
                     currentBackend !== 'mssql' &&
                     result.flashLifeApplicable &&
@@ -895,7 +939,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           mobileSummaryPrimaryLabel={lang === 'ru' ? 'Объем архива' : 'Archive Size'}
           mobileSummaryPrimaryValue={primaryFootprint}
           mobileSummarySecondaryLabel={lang === 'ru' ? 'Нагрузка' : 'Write Rate'}
-          mobileSummarySecondaryValue={`${formatRate(result.totalEntriesPerSec)}/s`}
+          mobileSummarySecondaryValue={`${formatRate(result.totalEntriesPerSec)} ${rateUnit(lang)}`}
           warningCount={result.warnings.length}
         >
           {isStarter && (
@@ -916,7 +960,16 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                   {lang === 'ru' ? 'Платформа WinCC Unified и параметры сегментов' : 'WinCC Unified Platform & Segment Parameters'}
                 </h2>
               </div>
-              <button
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPlanModalOpen(true)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 bg-[#E6F4F5] dark:bg-[#00646E]/25 text-[#00646E] dark:text-[#22C4D6] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                >
+                  <Target className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'ru' ? 'Подобрать под срок' : 'Find settings for a retention'}</span>
+                </button>
+                <button
                 type="button"
                 onClick={handleAutoTuneSegment}
                 className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 bg-[#E6F4F5] dark:bg-[#00646E]/25 text-[#00646E] dark:text-[#22C4D6] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
@@ -929,6 +982,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{lang === 'ru' ? 'Автоподбор сегмента' : 'Auto-tune segment'}</span>
               </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1107,7 +1161,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
                 value={config.perEntryBytes}
                 min={16}
                 integer
-                unit="B"
+                unit={lang === 'ru' ? 'Б' : 'B'}
                 helperText={
                   lang === 'ru' ? 'Siemens: около 80 Б, текст 586 Б' : 'Siemens: about 80 B, text 586 B'
                 }
@@ -1386,6 +1440,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             }
             onChangeSizeGb={(gb) => setConfig((prev) => ({ ...prev, storageSizeGb: gb }))}
             onChangeNandClass={(nand) => setConfig((prev) => ({ ...prev, nandClass: nand }))}
+            onCheckLimits={() => setIsLimitModalOpen(true)}
           />
 
           {/* 5. Multi-Log Manager */}
@@ -1445,6 +1500,35 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           tab="unified"
           lang={lang}
         />
+
+        {isPlanModalOpen && (
+          <SizingPlanModal<UnifiedTag, UnifiedConfig>
+            onClose={() => setIsPlanModalOpen(false)}
+            lang={lang}
+            projectTagCount={result.totalTags}
+            retentionDays={config.retentionDays}
+            storageSizeGb={config.storageSizeGb}
+            minCycleSec={modelSpecs.minCycleSec}
+            buildPlan={buildPlan}
+            describe={(plan) => [
+              {
+                label: lang === 'ru' ? 'Длина сегмента' : 'Segment period',
+                value: formatSegmentHuman(plan.config.segmentHours, lang),
+              },
+              { label: lang === 'ru' ? 'Журналов данных' : 'Data logs', value: String(plan.dataLogCount) },
+            ]}
+            onApply={handleApplyPlan}
+          />
+        )}
+
+        {isLimitModalOpen && (
+          <LogLimitModal
+            onClose={() => setIsLimitModalOpen(false)}
+            logItems={result.logItems}
+            storageSizeGb={config.storageSizeGb}
+            lang={lang}
+          />
+        )}
 
         {isScriptModalOpen && (
           <OpennessScriptModal

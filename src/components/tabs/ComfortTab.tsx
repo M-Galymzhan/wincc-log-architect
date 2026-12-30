@@ -19,6 +19,7 @@ import { translations, formatPlural } from '../../lib/i18n';
 import type { ProjectContextValue } from '../../hooks/useProjectStore';
 import {
   estimateComfortTagRowMetrics,
+  formatCapacity,
   formatCompactSize,
   formatRate,
 } from '../../lib/calculator/sizingHelpers';
@@ -27,6 +28,8 @@ import { NetworkBandwidthCard } from '../NetworkBandwidthCard';
 import { BulkAddModal } from '../BulkAddModal';
 import { BulkAddAlarmModal } from '../BulkAddAlarmModal';
 import { ConfirmModal } from '../ConfirmModal';
+import { SizingPlanModal, type PlanInput } from '../SizingPlanModal';
+import { planComfort, type SizingPlan } from '../../lib/calculator/sizingPlan';
 import { ImportTagsModal } from '../ImportTagsModal';
 import { ExportTiaDropdown } from '../ExportTiaDropdown';
 import { NumericInput } from '../ui/NumericInput';
@@ -61,7 +64,7 @@ import { importToast } from '../ImportTagsModal';
 import { StarterNotice } from '../workbench/StarterNotice';
 import { createDefaultComfortTags, createDefaultComfortConfig } from '../../lib/projectDefaults';
 import { isStarterList, withoutStarterAlarms } from '../../lib/starterExample';
-import { Plus, Trash2, Layers, Bell, HardDrive, Split, Upload } from 'lucide-react';
+import { Plus, Trash2, Layers, Bell, HardDrive, Split, Upload, Target } from 'lucide-react';
 
 interface ComfortTabProps {
   tags: ComfortTag[];
@@ -118,6 +121,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
     const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
     const [isBulkAlarmModalOpen, setIsBulkAlarmModalOpen] = useState(false);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+    const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
     const [confirmState, setConfirmState] = useState<{
       open: boolean;
       kind: 'clear_tags' | 'clear_alarms';
@@ -242,6 +246,47 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           : `Tags distributed over ${split.dataLogs.length} data logs`
       );
     };
+
+    const buildPlan = useCallback(
+      (input: PlanInput) =>
+        planComfort(
+          input.source === 'project'
+            ? tags
+            : [
+                {
+                  id: 'plan_tags',
+                  name: 'Process_Value',
+                  description: '',
+                  mode: 'cyclic',
+                  cycleSec: input.cycleSec,
+                  count: input.count,
+                  dataType: input.dataType,
+                  dataLogId: dataLogs[0]?.id,
+                },
+              ],
+          {
+            ...config,
+            // A single group starts from one log: empty logs would use up the allowed number
+            dataLogs: input.source === 'project' ? dataLogs : dataLogs.slice(0, 1).map((log) => ({ ...log, enabled: true })),
+            alarmLogs,
+            retentionDays: input.retentionDays,
+          },
+          input.maxLogs
+        ),
+      [tags, config, dataLogs, alarmLogs]
+    );
+    const handleApplyPlan = (plan: SizingPlan<ComfortTag, ComfortConfig>, input: PlanInput) =>
+      onApply(
+        (project) => ({
+          ...project,
+          comfortTags:
+            input.source === 'quick' ? plan.tags.map((tag) => ({ ...tag, id: createId('ct') })) : plan.tags,
+          comfortConfig: plan.config,
+        }),
+        lang === 'ru'
+          ? `Настройки на ${input.retentionDays} дн применены`
+          : `Settings for ${input.retentionDays} d applied`
+      );
 
     const handleGlobalRecordsChange = (val: number) => {
       setConfig((prev) => ({
@@ -462,7 +507,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 ariaLabel={lang === 'ru' ? 'Цикл архивации в секундах' : 'Logging cycle in seconds'}
                 value={tag.cycleSec}
                 min={1}
-                unit="s"
+                unit={lang === 'ru' ? 'с' : 's'}
                 onChange={(val) => handleUpdateTag(tag.id, { cycleSec: val })}
               />
             ) : (
@@ -471,7 +516,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 ariaLabel={lang === 'ru' ? 'Изменений в секунду' : 'Changes per second'}
                 value={tag.entriesPerSec ?? DEFAULT_ONCHANGE_RATE}
                 min={0}
-                unit="/s"
+                unit={lang === 'ru' ? '/с' : '/s'}
                 onChange={(val) => handleUpdateTag(tag.id, { entriesPerSec: val })}
               />
             ),
@@ -525,7 +570,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
             return (
               <div className="font-mono num-tabular text-right leading-tight">
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
-                  {formatCompactSize(m.totalMb)}
+                  {formatCompactSize(m.totalMb, lang)}
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-400">
                   {formatRate(m.ratePerSec)} {lang === 'ru' ? 'зап/с' : 'rec/s'}
@@ -555,7 +600,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
     );
 
     const storageGb = config.storageSizeGb || Math.max(0.5, (config.storageMediumMb || 2048) / 1024);
-    const primaryFootprint = formatCompactSize(result.totalStorageUsedMb);
+    const primaryFootprint = formatCompactSize(result.totalStorageUsedMb, lang);
     const actualRetention = formatRetention(result.minActualRetentionDays, lang);
     const canSplitLogs = result.logItems.some(
       (l) => l.category === 'data' && l.enabled && l.retentionLimited
@@ -643,8 +688,8 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
             <KpiMetricCard
               lang={lang}
               label={`${focusedLog.name} (${focusedLog.format.toUpperCase()})`}
-              value={formatCompactSize(focusedLog.totalLogMb)}
-              sublabel={`${focusedLog.recommendedLogFiles} ${lang === 'ru' ? 'файл.' : 'files'} × ${formatCompactSize(focusedLog.fileSizeMb)}`}
+              value={formatCompactSize(focusedLog.totalLogMb, lang)}
+              sublabel={`${focusedLog.recommendedLogFiles} ${lang === 'ru' ? 'файл.' : 'files'} × ${formatCompactSize(focusedLog.fileSizeMb, lang)}`}
               status={focusedLog.exceededRecordsLimit || focusedLog.retentionLimited ? 'critical' : 'safe'}
               copyText={String(focusedLog.recommendedLogFiles)}
             />
@@ -662,7 +707,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 },
                 {
                   label: lang === 'ru' ? 'Размер 1 файла' : 'Single file size',
-                  value: `${formatCompactSize(focusedLog.fileSizeMb)}`,
+                  value: `${formatCompactSize(focusedLog.fileSizeMb, lang)}`,
                 },
                 {
                   label: lang === 'ru' ? 'Факт. глубина' : 'Actual retention',
@@ -678,7 +723,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
               lang={lang}
               label={lang === 'ru' ? 'Суммарный объем архивов (RDB/CSV)' : 'Total Archive Footprint (RDB/CSV)'}
               value={primaryFootprint}
-              sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${storageGb} GB · ${formatPlural(result.totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}`}
+              sublabel={`${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${formatCapacity(storageGb, lang)} · ${formatPlural(result.totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}`}
               status={statusFromIssues(result.issues)}
               copyText={primaryFootprint}
             />
@@ -709,7 +754,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                         </span>
                         <span className="text-slate-400">/</span>
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          {formatCompactSize(item.totalLogMb)}
+                          {formatCompactSize(item.totalLogMb, lang)}
                         </span>
                       </span>
                     </button>
@@ -727,7 +772,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                 },
                 {
                   label: lang === 'ru' ? 'Размер 1 файла' : 'Single File Size',
-                  value: formatCompactSize(result.fileSizeMb),
+                  value: formatCompactSize(result.fileSizeMb, lang),
                 },
                 {
                   label: lang === 'ru' ? 'Факт. глубина хранения' : 'Effective Retention',
@@ -799,11 +844,21 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
                   {lang === 'ru' ? 'Панель Comfort / RT Advanced и параметры файла' : 'Comfort Panel / RT Advanced & File Settings'}
                 </h2>
               </div>
-              <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
                 {lang === 'ru'
                   ? `Лимит журнала с сегментами: ${maxRecords.toLocaleString('ru-RU')} зап.`
                   : `Limit per log with segments: ${maxRecords.toLocaleString('en-US')} rec`}
               </span>
+                <button
+                  type="button"
+                  onClick={() => setIsPlanModalOpen(true)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 bg-[#E6F4F5] dark:bg-[#00646E]/25 text-[#00646E] dark:text-[#22C4D6] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                >
+                  <Target className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'ru' ? 'Подобрать под срок' : 'Find settings for a retention'}</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1265,6 +1320,31 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
               'success');
           }}
         />
+        {isPlanModalOpen && (
+          <SizingPlanModal<ComfortTag, ComfortConfig>
+            onClose={() => setIsPlanModalOpen(false)}
+            lang={lang}
+            projectTagCount={result.totalTags}
+            retentionDays={config.retentionDays}
+            storageSizeGb={storageGb}
+            minCycleSec={specs.minCycleSec}
+            logCount={{
+              initial: Math.min(specs.maxLogs, Math.max(10, result.logItems.filter((log) => log.enabled).length)),
+              max: specs.maxLogs,
+            }}
+            buildPlan={buildPlan}
+            describe={(plan) => [
+              { label: lang === 'ru' ? 'Журналов данных' : 'Data logs', value: String(plan.dataLogCount) },
+              {
+                label: lang === 'ru' ? 'Записей в сегменте' : 'Records per segment',
+                value: [...new Set((plan.config.dataLogs ?? []).map((log) => log.recordsPerLog))]
+                  .map((records) => records.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US'))
+                  .join(' / '),
+              },
+            ]}
+            onApply={handleApplyPlan}
+          />
+        )}
         <ImportTagsModal
           isOpen={isImportModalOpen}
           onClose={() => setIsImportModalOpen(false)}

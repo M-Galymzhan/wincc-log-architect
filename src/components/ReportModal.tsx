@@ -22,7 +22,13 @@ import { formatRetention } from '../lib/calculator/common';
 import { getComfortModelSpecs } from '../lib/calculator/comfortEngine';
 import { getUnifiedModelSpecs } from '../lib/calculator/unifiedEngine';
 import { getSqlEditionLabel } from '../lib/calculator/siemensLimits';
-import { formatCompactSize, formatRate, formatSegmentHuman } from '../lib/calculator/sizingHelpers';
+import {
+  formatCapacity,
+  formatCompactSize,
+  formatGb,
+  formatRate,
+  formatSegmentHuman,
+} from '../lib/calculator/sizingHelpers';
 import { APP_VERSION } from '../lib/version';
 import { Modal } from './ui/Modal';
 
@@ -287,17 +293,17 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                   <tr>
                     <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{t.reportSqliteSegment}</td>
                     <td className="py-2 pr-4 font-bold font-mono num-tabular text-[#00646E] dark:text-[#22C4D6]">
-                      {formatCompactSize(unifiedData.result.sqliteSegmentMb)}
+                      {formatCompactSize(unifiedData.result.sqliteSegmentMb, lang)}
                     </td>
                     <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{t.reportTotalArchive}</td>
                     <td className="py-2 font-bold font-mono num-tabular">
-                      {formatCompactSize(unifiedData.result.totalStorageUsedMb)}
+                      {formatCompactSize(unifiedData.result.totalStorageUsedMb, lang)}
                     </td>
                   </tr>
                   <tr>
                     <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{t.reportStorageUsage}</td>
                     <td className="py-2 pr-4 font-semibold font-mono num-tabular">
-                      {unifiedData.config.storageSizeGb} GB ({unifiedData.result.storageOccupancyPct.toFixed(1)}%)
+                      {formatCapacity(unifiedData.config.storageSizeGb, lang)} ({unifiedData.result.storageOccupancyPct.toFixed(1)}%)
                     </td>
                     <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{t.reportFlashEndurance}</td>
                     <td className="py-2 font-semibold font-mono num-tabular">
@@ -334,9 +340,9 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                         <td className="p-2 font-sans">{lang === 'ru' ? item.categoryNameRu : item.categoryNameEn}</td>
                         <td className="p-2">{item.entriesPerDay.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')}</td>
                         <td className="p-2">{item.retentionDays} {lang === 'ru' ? 'дн' : 'd'} / {formatSegmentHuman(item.segmentHours, lang)}</td>
-                        <td className="p-2 font-semibold text-[#00646E] dark:text-[#22C4D6]">{formatCompactSize(item.sqliteSegmentMb)}</td>
+                        <td className="p-2 font-semibold text-[#00646E] dark:text-[#22C4D6]">{formatCompactSize(item.sqliteSegmentMb, lang)}</td>
                         <td className="p-2 text-right font-semibold">
-                          {formatCompactSize(item.totalLogMb)}
+                          {formatCompactSize(item.totalLogMb, lang)}
                         </td>
                       </tr>
                     ))}
@@ -376,7 +382,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                     </td>
                     <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{t.reportTotalArchive}</td>
                     <td className="py-2 font-semibold font-mono num-tabular">
-                      {formatCompactSize(comfortData.result.totalStorageUsedMb)}
+                      {formatCompactSize(comfortData.result.totalStorageUsedMb, lang)}
                     </td>
                   </tr>
                   <tr>
@@ -439,7 +445,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                         {formatRetention(item.actualRetentionDays, lang)}
                         {lang === 'ru' ? ` из ${item.retentionDays} дн` : ` of ${item.retentionDays} d`}
                       </td>
-                      <td className="p-2 text-right font-semibold">{formatCompactSize(item.totalLogMb)}</td>
+                      <td className="p-2 text-right font-semibold">{formatCompactSize(item.totalLogMb, lang)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -473,11 +479,11 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                   <tr>
                     <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{t.reportTotalMdf}</td>
                     <td className="py-2 pr-4 font-bold font-mono num-tabular text-sky-700 dark:text-sky-400">
-                      {proData.result.totalMdfSizeGb.toFixed(2)} GB (max seg: {proData.result.maxSegmentMdfGb.toFixed(2)} GB)
+                      {formatGb(proData.result.totalMdfSizeGb, lang)} (max seg: {formatGb(proData.result.maxSegmentMdfGb, lang)})
                     </td>
                     <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{t.reportTotalDisk}</td>
                     <td className="py-2 font-bold font-mono num-tabular">
-                      {proData.result.totalStorageGb.toFixed(2)} GB ({proData.result.requiredIops} IOPS)
+                      {formatGb(proData.result.totalStorageGb, lang)} ({proData.result.requiredIops} IOPS)
                     </td>
                   </tr>
                   <tr>
@@ -526,7 +532,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                     <td className="p-2.5 font-semibold text-[#00646E] dark:text-[#22C4D6]">WinCC Unified</td>
                     <td className="p-2.5">{unifiedArticle.name}</td>
                     <td className="p-2.5 font-mono font-semibold">{unifiedArticle.mlfb}</td>
-                    <td className="p-2.5 font-mono num-tabular">{unifiedData.config.storageSizeGb} GB</td>
+                    <td className="p-2.5 font-mono num-tabular">{formatCapacity(unifiedData.config.storageSizeGb, lang)}</td>
                     <td className="p-2.5 text-slate-600 dark:text-slate-400">
                       {getArticleRecommendation(unifiedArticle, lang)}
                     </td>
@@ -538,7 +544,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                     <td className="p-2.5">{comfortArticle.name}</td>
                     <td className="p-2.5 font-mono font-semibold">{comfortArticle.mlfb}</td>
                     <td className="p-2.5 font-mono num-tabular">
-                      {comfortData.config.storageSizeGb || Math.round((comfortData.config.storageMediumMb || 2048) / 1024)} GB
+                      {formatCapacity(comfortData.config.storageSizeGb || Math.round((comfortData.config.storageMediumMb || 2048) / 1024), lang)}
                     </td>
                     <td className="p-2.5 text-slate-600 dark:text-slate-400">
                       {getArticleRecommendation(comfortArticle, lang)}
@@ -550,7 +556,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                     <td className="p-2.5 font-semibold text-sky-700 dark:text-sky-400">WinCC Professional</td>
                     <td className="p-2.5">{proArticle.name}</td>
                     <td className="p-2.5 font-mono font-semibold">{proArticle.mlfb}</td>
-                    <td className="p-2.5 font-mono num-tabular">{proData.config.diskCapacityGb || 500} GB</td>
+                    <td className="p-2.5 font-mono num-tabular">{formatCapacity(proData.config.diskCapacityGb || 500, lang)}</td>
                     <td className="p-2.5 text-slate-600 dark:text-slate-400">
                       {getArticleRecommendation(proArticle, lang)}
                     </td>
@@ -584,8 +590,8 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                     <td className="p-2.5 font-sans font-semibold text-[#00646E] dark:text-[#22C4D6]">WinCC Unified</td>
                     <td className="p-2.5 font-semibold">
                       {unifiedData.result.network.bandwidthKbps >= 1000
-                        ? `${unifiedData.result.network.bandwidthMbps} Mbps`
-                        : `${unifiedData.result.network.bandwidthKbps} Kbps`}
+                        ? `${unifiedData.result.network.bandwidthMbps} ${lang === 'ru' ? 'Мбит/с' : 'Mbps'}`
+                        : `${unifiedData.result.network.bandwidthKbps} ${lang === 'ru' ? 'Кбит/с' : 'Kbps'}`}
                     </td>
                     <td className="p-2.5">{unifiedData.result.network.fastEthernetSaturationPct}%</td>
                     <td className="p-2.5">{unifiedData.result.network.dailyTrafficMb} {lang === 'ru' ? 'МБ/сут' : 'MB/day'}</td>
@@ -597,8 +603,8 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                     <td className="p-2.5 font-sans font-semibold text-emerald-700 dark:text-emerald-400">WinCC Comfort</td>
                     <td className="p-2.5 font-semibold">
                       {comfortData.result.network.bandwidthKbps >= 1000
-                        ? `${comfortData.result.network.bandwidthMbps} Mbps`
-                        : `${comfortData.result.network.bandwidthKbps} Kbps`}
+                        ? `${comfortData.result.network.bandwidthMbps} ${lang === 'ru' ? 'Мбит/с' : 'Mbps'}`
+                        : `${comfortData.result.network.bandwidthKbps} ${lang === 'ru' ? 'Кбит/с' : 'Kbps'}`}
                     </td>
                     <td className="p-2.5">{comfortData.result.network.fastEthernetSaturationPct}%</td>
                     <td className="p-2.5">{comfortData.result.network.dailyTrafficMb} {lang === 'ru' ? 'МБ/сут' : 'MB/day'}</td>
@@ -610,8 +616,8 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                     <td className="p-2.5 font-sans font-semibold text-sky-700 dark:text-sky-400">WinCC Professional</td>
                     <td className="p-2.5 font-semibold">
                       {proData.result.network.bandwidthKbps >= 1000
-                        ? `${proData.result.network.bandwidthMbps} Mbps`
-                        : `${proData.result.network.bandwidthKbps} Kbps`}
+                        ? `${proData.result.network.bandwidthMbps} ${lang === 'ru' ? 'Мбит/с' : 'Mbps'}`
+                        : `${proData.result.network.bandwidthKbps} ${lang === 'ru' ? 'Кбит/с' : 'Kbps'}`}
                     </td>
                     <td className="p-2.5">{proData.result.network.fastEthernetSaturationPct}%</td>
                     <td className="p-2.5">{proData.result.network.dailyTrafficMb} {lang === 'ru' ? 'МБ/сут' : 'MB/day'}</td>

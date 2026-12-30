@@ -15,6 +15,7 @@ import {
 import { translations } from '../lib/i18n';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import {
+  formatGb,
   formatSegmentHuman,
   formatTiaDaysSpan,
   formatTiaTimeSpan,
@@ -122,13 +123,13 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
       const segTimeStr = formatTiaTimeSpan(log.segmentHours);
       items.push({
         label: `[${log.name}] Maximum segment size (MB)`,
-        value: `${Math.ceil(log.sqliteSegmentMb)} MB`,
+        value: `${Math.ceil(log.sqliteSegmentMb)} ${lang === 'ru' ? 'МБ' : 'MB'}`,
         copy: String(Math.ceil(log.sqliteSegmentMb)),
         tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn}${isMssql ? '' : ` / ${t.cheatTipMultiple4Mb}`}`,
       });
       items.push({
         label: `[${log.name}] Maximum log size (MB)`,
-        value: `${Math.ceil(log.totalLogMb)} MB`,
+        value: `${Math.ceil(log.totalLogMb)} ${lang === 'ru' ? 'МБ' : 'MB'}`,
         copy: String(Math.ceil(log.totalLogMb)),
         tip: `${lang === 'ru' ? log.categoryNameRu : log.categoryNameEn} / ${t.cheatTipTotalLog}`,
       });
@@ -199,7 +200,7 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
 
     items.push({
       label: 'Total SQL Storage (MDF + LDF)',
-      value: `${proData.result.totalStorageGb.toFixed(2)} GB`,
+      value: formatGb(proData.result.totalStorageGb, lang),
       tip: t.cheatTipProTotalDb,
     });
     items.push({
@@ -220,12 +221,12 @@ export const TiaCheatSheetModal: React.FC<TiaCheatSheetModalProps> = ({
             : t.proPeriodMonth;
       items.push({
         label: `[${arch.name}] Segment period / Single MDF`,
-        value: `${segLabel} / ${arch.segmentMdfGb.toFixed(2)} GB`,
+        value: `${segLabel} / ${formatGb(arch.segmentMdfGb, lang)}`,
         tip: `${lang === 'ru' ? arch.nameRu : arch.nameEn} (${arch.segmentCount} seg.)`,
       });
       items.push({
         label: `[${arch.name}] Max size of all segments`,
-        value: `${arch.sizeGb.toFixed(2)} GB`,
+        value: formatGb(arch.sizeGb, lang),
         tip: arch.path,
       });
     });

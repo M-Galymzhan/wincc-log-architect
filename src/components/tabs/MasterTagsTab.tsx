@@ -37,7 +37,10 @@ import { SmoothingImpactChart } from '../charts/SmoothingImpactChart';
 import { convertToMasterTags, ParsedTagItem } from '../../lib/tagImporter';
 import { buildBulkRows } from '../../lib/bulkTags';
 import { masterBaseRate, masterLoggingRate } from '../../lib/calculator/loggingRates';
-import { formatRate } from '../../lib/calculator/sizingHelpers';
+import {
+  formatRate,
+  rateUnit,
+} from '../../lib/calculator/sizingHelpers';
 import { importToast } from '../ImportTagsModal';
 import { StarterNotice } from '../workbench/StarterNotice';
 import { createDefaultMasterTags } from '../../lib/projectDefaults';
@@ -311,7 +314,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                   ariaLabel={lang === 'ru' ? 'Цикл в секундах' : 'Cycle in seconds'}
                   value={tag.cycleSec}
                   min={0.01}
-                  unit="s"
+                  unit={lang === 'ru' ? 'с' : 's'}
                   onChange={(val) => handleUpdateTag(tag.id, { cycleSec: val })}
                 />
               ) : (
@@ -499,7 +502,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           lang={lang}
           kpiRail={kpiRail}
           mobileSummaryPrimaryLabel={lang === 'ru' ? 'Эфф. скорость' : 'Effective Rate'}
-          mobileSummaryPrimaryValue={`${formatRate(stats.effectiveRate)}/s`}
+          mobileSummaryPrimaryValue={`${formatRate(stats.effectiveRate)} ${rateUnit(lang)}`}
           mobileSummarySecondaryLabel={lang === 'ru' ? 'Экономия' : 'Saved'}
           mobileSummarySecondaryValue={`-${stats.savedPct}%`}
           warningCount={stats.comfortIssueCount}
@@ -883,7 +886,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                   }
                   value={editingTag.cycleSec || 1}
                   min={0.01}
-                  unit="s"
+                  unit={lang === 'ru' ? 'с' : 's'}
                   onChange={(val) => handleUpdateTag(editingTag.id, { cycleSec: val })}
                 />
                 {editingTag.loggingMode === 'cyclic' ? (
@@ -908,7 +911,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
                     }
                     value={masterBaseRate(editingTag)}
                     min={0}
-                    unit="/s"
+                    unit={lang === 'ru' ? '/с' : '/s'}
                     helperText={
                       editingTag.changeRatePerSec
                         ? undefined

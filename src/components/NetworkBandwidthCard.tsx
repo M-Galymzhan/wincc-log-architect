@@ -80,7 +80,7 @@ export const NetworkBandwidthCard: React.FC<NetworkBandwidthCardProps> = React.m
             <div className="text-right">
               <span className="text-[11px] text-slate-600 dark:text-slate-400">{t.networkSaturation}</span>
               <div className="text-xs font-bold font-mono num-tabular text-slate-800 dark:text-slate-200">
-                {network.fastEthernetSaturationPct}% / 100 Mbps
+                {network.fastEthernetSaturationPct}% / 100 {lang === 'ru' ? 'Мбит/с' : 'Mbps'}
               </div>
             </div>
           </div>
@@ -124,7 +124,7 @@ export const NetworkBandwidthCard: React.FC<NetworkBandwidthCardProps> = React.m
               {t.networkPacketsPerSec}
             </span>
             <span className="font-mono num-tabular font-semibold text-slate-900 dark:text-slate-100">
-              {network.telegramsPerSec}/s
+              {network.telegramsPerSec} {lang === 'ru' ? 'пак/с' : 'pkt/s'}
             </span>
           </div>
         </div>

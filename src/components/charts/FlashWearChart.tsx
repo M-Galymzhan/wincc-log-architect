@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Language } from '../../lib/types';
+import { formatCompactSize, formatGb } from '../../lib/calculator/sizingHelpers';
 
 interface FlashWearChartProps {
   storageSizeGb: number;
@@ -62,8 +63,8 @@ export const FlashWearChart: React.FC<FlashWearChartProps> = React.memo(
           </span>
           <span className="text-xs font-mono num-tabular text-slate-600 dark:text-slate-400">
             {dailyWrittenGb >= 0.01
-              ? `${dailyWrittenGb.toFixed(2)} GB/${lang === 'ru' ? 'сут' : 'd'}`
-              : `${(dailyWrittenGb * 1024).toFixed(1)} MB/${lang === 'ru' ? 'сут' : 'd'}`}
+              ? `${formatGb(dailyWrittenGb, lang)}/${lang === 'ru' ? 'сут' : 'd'}`
+              : `${formatCompactSize(dailyWrittenGb * 1024, lang)}/${lang === 'ru' ? 'сут' : 'd'}`}
           </span>
         </div>
 

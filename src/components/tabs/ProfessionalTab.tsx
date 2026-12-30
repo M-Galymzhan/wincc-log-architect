@@ -42,7 +42,9 @@ import {
 import {
   estimateMaxRetentionDays,
   estimateProTagRowMetrics,
+  formatCapacity,
   formatCompactSize,
+  formatGb,
   formatRate,
 } from '../../lib/calculator/sizingHelpers';
 import { convertToProfessionalTags, ParsedTagItem } from '../../lib/tagImporter';
@@ -289,7 +291,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
               ariaLabel={lang === 'ru' ? 'Цикл архивации в секундах' : 'Logging cycle in seconds'}
               value={tag.cycleSec}
               min={0.1}
-              unit="s"
+              unit={lang === 'ru' ? 'с' : 's'}
               onChange={(val) => handleUpdateTag(tag.id, { cycleSec: val })}
             />
           ),
@@ -342,7 +344,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             return (
               <div className="font-mono num-tabular text-right leading-tight">
                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  {formatCompactSize(m.totalMb)}
+                  {formatCompactSize(m.totalMb, lang)}
                 </div>
                 <div className="text-[10px] text-slate-600 dark:text-slate-400">
                   {formatRate(m.ratePerSec)}{' '}
@@ -390,7 +392,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
     );
 
     const totalTags = result.fastTagsCount + result.slowTagsCount;
-    const primaryDiskStr = `${result.totalStorageGb.toFixed(2)} GB`;
+    const primaryDiskStr = formatGb(result.totalStorageGb, lang);
     const maxFitDays = useMemo(
       () => estimateMaxRetentionDays(diskCapGb, result.totalStorageGb, config.retentionDays, 0.85),
       [diskCapGb, result.totalStorageGb, config.retentionDays]
@@ -416,7 +418,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           label={lang === 'ru' ? 'Требуемое место на диске (MDF + LDF)' : 'Total SQL Disk Footprint (MDF + LDF)'}
           value={primaryDiskStr}
           sublabel={
-            `${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${diskCapGb} GB · ${formatPlural(totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}` +
+            `${result.storageOccupancyPct.toFixed(1)}% ${lang === 'ru' ? 'от' : 'of'} ${formatCapacity(diskCapGb, lang)} · ${formatPlural(totalTags, lang, ['тег', 'тега', 'тегов'], ['tag', 'tags'])}` +
             (maxFitDays
               ? ` · ${lang === 'ru' ? `хватит на ~${maxFitDays} дн` : `fits ~${maxFitDays} d`}`
               : '')
@@ -430,7 +432,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           items={[
             {
               label: lang === 'ru' ? 'Макс. 1 сегмент .mdf' : 'Max Single .mdf',
-              value: `${result.maxSegmentMdfGb.toFixed(2)} GB`,
+              value: formatGb(result.maxSegmentMdfGb, lang),
               tone: result.expressLimitExceeded
                 ? 'critical'
                 : result.maxSegmentMdfGb > PRO_RECOMMENDED_SEGMENT_GB
@@ -617,7 +619,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                 value={diskCapGb}
                 min={10}
                 integer
-                unit="GB"
+                unit={lang === 'ru' ? 'ГБ' : 'GB'}
                 onChange={(val) => setConfig((prev) => ({ ...prev, diskCapacityGb: val }))}
               />
               <NumericInput
@@ -937,8 +939,8 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono num-tabular">
                     {result.archiveItems.map((arch) => {
-                      const mdfVal = `${arch.segmentMdfGb.toFixed(2)} GB`;
-                      const totVal = `${arch.sizeGb.toFixed(2)} GB`;
+                      const mdfVal = formatGb(arch.segmentMdfGb, lang);
+                      const totVal = formatGb(arch.sizeGb, lang);
                       return (
                         <tr key={arch.id}>
                           <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">

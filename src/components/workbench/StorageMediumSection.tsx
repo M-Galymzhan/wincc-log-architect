@@ -10,7 +10,10 @@ import {
   normalizeStorageMedium,
 } from '../../lib/calculator/mlfbCatalog';
 import { hasDatasheetEndurance } from '../../lib/calculator/flashEndurance';
-import { getStorageMountPath } from '../../lib/calculator/sizingHelpers';
+import {
+  formatCapacity,
+  getStorageMountPath,
+} from '../../lib/calculator/sizingHelpers';
 import { NumericInput } from '../ui/NumericInput';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 
@@ -27,6 +30,8 @@ interface StorageMediumSectionProps {
   onChangeMedium: (medium: StorageMediumKey, defaultSizeGb?: number) => void;
   onChangeSizeGb: (gb: number) => void;
   onChangeNandClass: (nand: NandClass) => void;
+  /** Opens the check of the log limits; not offered where logs are limited by records. */
+  onCheckLimits?: () => void;
 }
 
 const NAND_OPTIONS: { value: NandClass; labelRu: string; labelEn: string; cycles: string }[] = [
@@ -50,6 +55,7 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
     onChangeMedium,
     onChangeSizeGb,
     onChangeNandClass,
+    onCheckLimits,
   }) => {
     const { copiedId, copyText } = useCopyFeedback();
     const normalized = normalizeStorageMedium(storageMedium);
@@ -93,6 +99,16 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
             {storageSizeGb} {lang === 'ru' ? 'ГБ' : 'GB'}
           </span>
         </div>
+
+        {onCheckLimits && (
+          <button
+            type="button"
+            onClick={onCheckLimits}
+            className="min-h-[38px] px-3 py-1.5 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 bg-[#E6F4F5] dark:bg-[#00646E]/25 text-[#00646E] dark:text-[#22C4D6] text-xs font-semibold cursor-pointer"
+          >
+            {lang === 'ru' ? 'Проверить, заполнится ли носитель' : 'Check if the medium will fill up'}
+          </button>
+        )}
 
         {isBasicPanel && (
           <div className="p-3 rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/30 flex items-start gap-2 text-xs text-sky-950 dark:text-sky-200">
@@ -167,7 +183,7 @@ export const StorageMediumSection: React.FC<StorageMediumSectionProps> = React.m
                     : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-500'
                 }`}
               >
-                {gb >= 1024 ? `${gb / 1024} TB` : `${gb} GB`}
+                {formatCapacity(gb, lang)}
               </button>
             ))}
           </div>
