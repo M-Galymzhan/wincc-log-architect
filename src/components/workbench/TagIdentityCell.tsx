@@ -40,7 +40,7 @@ export const TagIdentityCell: React.FC<TagIdentityCellProps> = ({
       onChange={(e) => onChange({ name: e.target.value.replace(/[\r\n]+/g, '') })}
       aria-label={lang === 'ru' ? 'Имя тега' : 'Tag name'}
       className={`${INPUT_CLASS} h-7 resize-none break-all ${
-        (name?.length ?? 0) > ONE_LINE_CHARS ? 'text-[11px] leading-[13px]' : 'overflow-hidden py-[5px] text-xs leading-4'
+        (name?.length ?? 0) > ONE_LINE_CHARS ? 'pr-0 text-[11px] leading-[13px] tracking-tight [scrollbar-width:none]' : 'overflow-hidden py-[5px] text-xs leading-4'
       } font-mono font-semibold text-slate-900 dark:text-slate-100 placeholder:font-normal placeholder:text-slate-500 dark:placeholder:text-slate-400`}
     />
     <input

@@ -448,7 +448,8 @@ def check_tia_project(page: Page) -> None:
     undo(page)
     check(first_name(page).input_value() == before, "undo brings the calculator back")
 
-    long_name = "Demo_Conveyor_Drive_1_AI_DB_ai.status.actualSpeed"
+    # 52 characters, the longest name that needs no tooltip
+    long_name = "Demo_Conveyor_Drive_1_AI_DB_ai.status.actualSpeed_Av"
     worst["tags"][0]["name"] = long_name
     page.get_by_role("button", name="Проверить проект TIA").click()
     field.set_input_files({"name": "w.json", "mimeType": "application/json", "buffer": json.dumps(worst).encode()})
