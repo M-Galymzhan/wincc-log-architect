@@ -22,7 +22,8 @@ from playwright.sync_api import Error, Page, sync_playwright
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:3000")
 ARTIFACT_DIR = Path(os.environ.get("E2E_ARTIFACT_DIR", ".e2e-screenshots"))
 SECTIONS = ["", "/unified", "/comfort", "/professional", "/master-tags"]
-ROUTES = [f"/{lang}{section}" for lang in ("ru", "en") for section in SECTIONS]
+ARTICLE = "/wincc-log-retention"
+ROUTES = [f"/{lang}{section}" for lang in ("ru", "en") for section in [*SECTIONS, ARTICLE]]
 CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 
 failures: list[str] = []
@@ -73,7 +74,7 @@ def first_name(page: Page):
 
 def check_static(browser) -> None:
     request = browser.new_context().request
-    for source in ["/", *SECTIONS[1:]]:
+    for source in ["/", *SECTIONS[1:], ARTICLE]:
         response = request.get(f"{BASE_URL}{source}", max_redirects=0)
         target = f"/ru{source if source != '/' else ''}"
         location = response.headers.get("location", "")
@@ -593,6 +594,39 @@ def check_layout(browser) -> None:
                 check(not problems, f"{width}px {section}{' alarms' if alarms else ''}", "; ".join(problems[:6]))
 
 
+def check_article(browser) -> None:
+    for width in (360, 768, 1440):
+        with scenario(browser, f"article {width}", viewport={"width": width, "height": 800}) as page:
+            for lang in ("ru", "en"):
+                open_page(page, f"/{lang}{ARTICLE}")
+                check(
+                    not page.evaluate("document.documentElement.scrollWidth > innerWidth"),
+                    f"article {lang} {width}px does not scroll sideways",
+                )
+                cut = page.evaluate(
+                    "[...document.querySelectorAll('article [role=region], article pre')]"
+                    ".filter(e => e.scrollWidth > e.clientWidth).map(e => e.ariaLabel || e.textContent.slice(0, 30))"
+                )
+                check(not cut, f"article {lang} {width}px tables fit the screen", "; ".join(cut))
+                text = page.locator("main").inner_text()
+                check(not re.search(r"\*\*|`|\]\(", text), f"article {lang} {width}px has no raw markup")
+    with scenario(browser, "article links") as page:
+        open_page(page, "/ru/comfort")
+        page.locator(f'main a[href="/ru{ARTICLE}"]').click()
+        page.wait_for_url(f"**/ru{ARTICLE}")
+        page.locator("article h1").wait_for()
+        dark = page.evaluate("document.documentElement.classList.contains('dark')")
+        page.get_by_role("link", name="English").click()
+        page.wait_for_url(f"**/en{ARTICLE}")
+        page.get_by_role("link", name="Русский").wait_for()
+        check(page.evaluate("document.documentElement.lang") == "en", "article switches the language")
+        check(page.evaluate("document.documentElement.classList.contains('dark')") == dark, "article keeps the theme")
+        page.locator('article a[href="/en/unified"]').first.click()
+        page.wait_for_url("**/en/unified")
+        page.get_by_role("button", name="Add tag").first.wait_for()
+        check(True, "article opens the calculator")
+
+
 def check_dialogs(browser) -> None:
     with scenario(browser, "dialogs", viewport={"width": 1280, "height": 800}) as page:
         open_page(page, "/ru/unified")
@@ -641,6 +675,7 @@ def main() -> None:
         check_mobile,
         check_theme,
         check_layout,
+        check_article,
         check_dialogs,
     ]
     wanted = sys.argv[1:]

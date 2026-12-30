@@ -1,4 +1,4 @@
-# Siemens WinCC Log & Storage Architect (v3.4.0)
+# Siemens WinCC Log & Storage Architect (v3.5.0)
 > Engineering archive sizing, Flash endurance (TBW) modeling, Master Logging Tags editor, and TIA Portal (V14-V21+) / WinCC V7-V8 export workbench for Siemens WinCC Unified (SQLite WAL & MS SQL Server), Comfort/RT Advanced (RDB/CSV), and WinCC Professional (MS SQL Server).
 
 ## Core Capabilities
@@ -33,4 +33,5 @@ Endurance of 32 GB cards and USB drives by NAND class, share of records left aft
 - WinCC Comfort / Advanced (RU / EN): https://wincc-log-architect.vercel.app/ru/comfort | https://wincc-log-architect.vercel.app/en/comfort
 - WinCC Professional / V7-V8 (RU / EN): https://wincc-log-architect.vercel.app/ru/professional | https://wincc-log-architect.vercel.app/en/professional
 - Master Logging Tags (RU / EN): https://wincc-log-architect.vercel.app/ru/master-tags | https://wincc-log-architect.vercel.app/en/master-tags
+- Article: why a Comfort Panel log keeps five hours instead of a month (RU / EN): https://wincc-log-architect.vercel.app/ru/wincc-log-retention | https://wincc-log-architect.vercel.app/en/wincc-log-retention
 - GitHub Repository: https://github.com/M-Galymzhan/wincc-log-architect

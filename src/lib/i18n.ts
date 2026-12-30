@@ -176,6 +176,7 @@ export interface TranslationDictionary {
   shareBtn: string;
   feedbackBtn: string;
   feedbackHint: string;
+  articleLink: string;
 
   formulaSqliteTitle: string;
   formulaSqliteMath: string;
@@ -371,6 +372,7 @@ export const translations: Record<Language, TranslationDictionary> = {
     shareBtn: 'Поделиться',
     feedbackBtn: 'Сообщить об ошибке',
     feedbackHint: 'Нашли неверное число или не хватает функции? Напишите автору. Откроется GitHub, нужна учётная запись.',
+    articleLink: 'Почему архив Comfort хранит пять часов вместо месяца: разбор с примерами',
 
     formulaSqliteTitle: 'Сегмент SQLite WAL (шаг 4 МБ)',
     formulaSqliteMath: 'Segment = CEIL((Daily_MB * Hours / 24 * Headroom + 0.5 MB) / 4 MB) * 4 MB',
@@ -564,6 +566,7 @@ export const translations: Record<Language, TranslationDictionary> = {
     shareBtn: 'Share',
     feedbackBtn: 'Report a problem',
     feedbackHint: 'Found a wrong number or a missing feature? Tell the author. GitHub opens, an account is needed.',
+    articleLink: 'Why a Comfort Panel log keeps five hours instead of a month: worked examples',
 
     formulaSqliteTitle: 'SQLite WAL Segment (4 MB Step)',
     formulaSqliteMath: 'Segment = CEIL((Daily_MB * Hours / 24 * Headroom + 0.5 MB) / 4 MB) * 4 MB',

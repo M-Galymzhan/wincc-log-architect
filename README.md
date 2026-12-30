@@ -3,7 +3,7 @@
 Инженерный калькулятор архивов, ресурса флеш-памяти, нагрузки сети и таблиц тегов для **Siemens TIA Portal (V14-V21+)** и **SIMATIC WinCC V7/V8**.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.4.0-00646E?style=for-the-badge" alt="Version 3.4.0" />
+  <img src="https://img.shields.io/badge/Version-3.5.0-00646E?style=for-the-badge" alt="Version 3.5.0" />
   <img src="https://img.shields.io/badge/Next.js-16.5-black?style=for-the-badge&logo=next.js" alt="Next.js" />
   <img src="https://img.shields.io/badge/React-19.3-blue?style=for-the-badge&logo=react" alt="React" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-4-38B2AC?style=for-the-badge&logo=tailwind-css" alt="Tailwind CSS" />
@@ -13,7 +13,7 @@
 
 Рабочая версия: https://wincc-log-architect.vercel.app
 
-## Возможности (v3.4.0)
+## Возможности (v3.5.0)
 
 ### 1. WinCC Unified (Basic, Comfort MTP700-2200 и PC Runtime)
 - Модели: **Unified Basic MTP400-1200** (50 тегов, 10 журналов, журнал и сегмент до 50 МБ, только USB), **Unified Comfort MTP700-2200** (5000 тегов, 50 журналов, цикл от 500 мс) и **PC Runtime**.
@@ -87,6 +87,7 @@ python scripts/e2e_audit.py
 
 ## История версий
 
+- **v3.5.0** (2026-12-30): Страница-разбор на русском и английском: почему журнал Comfort хранит пять часов вместо месяца, как считать архив Unified и Professional, что учесть при переносе настроек в TIA Portal. Числа в таблицах сверяются с калькулятором автоматически.
 - **v3.4.0** (2026-12-30): Кнопка «Поделиться»: ссылка открывает у коллеги тот же расчёт, данные лежат в самой ссылке и на сервер не уходят. Таблица тегов поднята сразу под параметры панели, на телефоне теги показаны карточками. Новому посетителю видно, что открыт пример: его можно заменить импортом из TIA Portal или начать с нуля. Добавлена ссылка «Сообщить об ошибке».
 - **v3.3.0** (2026-12-30): Скрипт TIA Openness для WinCC Unified: журналы, сегменты и теги архивации создаются в проекте TIA Portal V19 без ручного ввода. Исправлено по проверке в TIA: в Excel для Unified больше нет цикла `T1min`, которого V19 не знает; для условия «больше» задаётся нижний предел, для «меньше» верхний.
 - **v3.2.5** (2026-12-29): TP1500 Comfort Outdoor считается с пределом 20 000 записей на журнал вместо 50 000. Professional предупреждает, если сегмент `.mdf` больше рекомендованных Siemens 2 ГБ.

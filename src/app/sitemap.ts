@@ -1,10 +1,11 @@
 import { MetadataRoute } from 'next';
+import { ARTICLE_PUBLISHED, ARTICLE_SEGMENT } from '../lib/retentionArticle';
 import { SITE_URL } from '../lib/routeSeo';
 
-const SEGMENTS = ['', '/unified', '/comfort', '/professional', '/master-tags'] as const;
+const SEGMENTS = ['', '/unified', '/comfort', '/professional', '/master-tags', `/${ARTICLE_SEGMENT}`] as const;
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const lastModified = new Date('2026-12-29T00:00:00Z');
+  const lastModified = new Date(`${ARTICLE_PUBLISHED}T00:00:00Z`);
   const entries: MetadataRoute.Sitemap = [];
 
   for (const segment of SEGMENTS) {

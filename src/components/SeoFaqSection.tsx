@@ -1,9 +1,11 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { Language } from '../lib/types';
 import { translations } from '../lib/i18n';
 import { SOURCE_DOCUMENTS, SourceId } from '../lib/calculator/siemensLimits';
+import { ARTICLE_SEGMENT } from '../lib/retentionArticle';
 import { SUPPORT_URL } from '../lib/version';
 import { HelpCircle, BookOpen, ExternalLink, Calculator, Coffee } from 'lucide-react';
 
@@ -89,6 +91,13 @@ export const SeoFaqSection: React.FC<SeoFaqSectionProps> = React.memo(
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
             {sectionIntro}
           </p>
+          <Link
+            href={`/${lang}/${ARTICLE_SEGMENT}`}
+            className="mt-3 min-h-[44px] inline-flex items-center gap-2 text-sm font-semibold text-[#00646E] dark:text-[#22C4D6] underline underline-offset-2 hover:no-underline"
+          >
+            <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {t.articleLink}
+          </Link>
         </div>
 
         {/* Route-specific FAQ (JSON-LD FAQPage is rendered at page level to prevent duplicate schema) */}

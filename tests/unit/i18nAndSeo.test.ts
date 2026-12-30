@@ -71,6 +71,7 @@ describe('i18n & SEO Route Integrity ', () => {
       'public/llms.txt',
       'public/llms-full.txt',
       'src/lib/routeSeo.ts',
+      'src/lib/retentionArticle.ts',
       'src/components/SeoFaqSection.tsx',
       'src/app/opengraph-image.tsx',
     ];

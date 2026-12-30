@@ -402,14 +402,18 @@ export function getRouteSeo(lang: Language, routeKey: ActiveTab | 'home'): Route
 
 export function buildRouteMetadata(lang: Language, routeKey: ActiveTab | 'home'): Metadata {
   const cfg = getRouteSeo(lang, routeKey);
-  const pathSuffix = cfg.segment ? `/${cfg.segment}` : '';
+  return buildPageMetadata(lang, cfg.segment, cfg.title, cfg.description);
+}
+
+export function buildPageMetadata(lang: Language, segment: string, title: string, description: string): Metadata {
+  const pathSuffix = segment ? `/${segment}` : '';
   const canonicalPath = `/${lang}${pathSuffix}`;
   const ruPath = `/ru${pathSuffix}`;
   const enPath = `/en${pathSuffix}`;
 
   return {
-    title: cfg.title,
-    description: cfg.description,
+    title,
+    description,
     alternates: {
       canonical: `${SITE_URL}${canonicalPath}`,
       languages: {
@@ -422,22 +426,22 @@ export function buildRouteMetadata(lang: Language, routeKey: ActiveTab | 'home')
       type: 'website',
       url: `${SITE_URL}${canonicalPath}`,
       siteName: 'WinCC Log & Storage Architect',
-      title: cfg.title,
-      description: cfg.description,
+      title,
+      description,
       locale: lang === 'ru' ? 'ru_RU' : 'en_US',
       images: [
         {
           url: `${SITE_URL}/opengraph-image`,
           width: 1200,
           height: 630,
-          alt: cfg.title,
+          alt: title,
         },
       ],
     },
     twitter: {
       card: 'summary_large_image',
-      title: cfg.title,
-      description: cfg.description,
+      title,
+      description,
       images: [`${SITE_URL}/opengraph-image`],
     },
   };
