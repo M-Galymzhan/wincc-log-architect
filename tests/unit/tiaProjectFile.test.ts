@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { generateReaderScript } from '../../src/lib/tiaReaderScript';
 import { TIA_SNAPSHOT_FORMAT, checkTiaProject, parseTiaSnapshot } from '../../src/lib/tiaProjectFile';
 import { createDefaultUnifiedConfig } from '../../src/lib/projectDefaults';
+import { describeWorstCase, worstLoggingRate } from '../../src/lib/calculator/worstCase';
+import type { UnifiedTag } from '../../src/lib/types';
 
 const log = (name: string, patch: object = {}) => ({
   name,
@@ -133,5 +135,52 @@ describe('file of a TIA project', () => {
     expect(assumptions).toHaveLength(4);
     expect(assumptions.join('\n')).toContain('1 second is assumed: A');
     expect(check().assumptions).toEqual([]);
+  });
+});
+
+describe('worst case of a data log', () => {
+  const door = (count: number, patch: object = {}) =>
+    Array.from({ length: count }, (_, i) =>
+      tag(`D${i}`, { mode: 'OnChange', cycle: undefined, smoothing: 'SwingingDoor', delta: 0.5, minSec: 5, maxSec: 900, ...patch })
+    );
+
+  it('takes the highest rate the settings allow', () => {
+    const base: UnifiedTag = { id: 't', description: '', mode: 'cyclic', cycleSec: 2, entriesPerSec: 0.5, count: 1, dataType: 'Real' };
+    expect(worstLoggingRate({ ...base, smoothingMode: 'swinging_door', smoothingDelta: 1 })).toBe(0.5);
+    expect(worstLoggingRate({ ...base, minTimeSec: 10 })).toBe(0.1);
+    expect(worstLoggingRate({ ...base, mode: 'onchange', minTimeSec: 5 })).toBe(0.2);
+    expect(worstLoggingRate({ ...base, mode: 'onchange' })).toBeUndefined();
+    expect(worstLoggingRate({ ...base, mode: 'ondemand', minTimeSec: 5 })).toBeUndefined();
+  });
+
+  it('is sized without the reserve and compared with the limit', () => {
+    // 5 tags x 1 record/s x 80 B = 32.96 MB a day, plus the segment overhead, in steps of 4 MB
+    const tags = door(5, { minSec: 1 });
+    const small = check({ tags });
+    const { sizeMb, unlimitedTags } = small.worst.get('dl_tia_1')!;
+    expect(unlimitedTags).toBe(0);
+    expect(sizeMb).toBe(36 * 30);
+    expect(text(small)).toContain('1,000 MB limit is too small for the worst case');
+    // The segments look empty only because the usual rate is an assumption
+    expect(text(small)).not.toContain('almost empty');
+    expect(text(check({ tags, dataLogs: [log('Trend', { maxMb: 1080 })] }))).not.toContain('worst case');
+  });
+
+  it('is not repeated when the limit is too small for the usual load', () => {
+    const busy = check({ tags: Array.from({ length: 50 }, (_, i) => tag(`P${i}`, { factor: 1, smoothing: 'Value', delta: 1 })) });
+    expect(text(busy)).toMatch(/will be kept instead of 30 d/);
+    expect(text(busy)).not.toContain('worst case');
+  });
+
+  it('counts tags that nothing limits and says so', () => {
+    const { worst } = check({ tags: [...door(2), ...door(1, { smoothing: undefined, minSec: undefined })] });
+    const entry = worst.get('dl_tia_1')!;
+    expect(entry.unlimitedTags).toBe(1);
+    expect(describeWorstCase(entry, { neededMb: 1e6, retentionDays: 30 }, 'en')?.text).toMatch(/^Tags whose settings do not limit the rate: 1\./);
+    expect(describeWorstCase({ sizeMb: 10, unlimitedTags: 0 }, { neededMb: 20, retentionDays: 30 }, 'en')).toBeNull();
+    expect(describeWorstCase({ sizeMb: 200, unlimitedTags: 0 }, { neededMb: 20, limitMb: 100, retentionDays: 30 }, 'en')).toMatchObject({
+      tooSmall: true,
+      text: expect.stringContaining('about 15 d will be kept'),
+    });
   });
 });

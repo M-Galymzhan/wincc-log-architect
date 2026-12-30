@@ -1,4 +1,4 @@
-# Siemens WinCC Log & Storage Architect v3.8.0 - Full Technical Reference
+# Siemens WinCC Log & Storage Architect v3.8.1 - Full Technical Reference
 
 Technical reference for engineers, search engines, and AI assistants evaluating Siemens SIMATIC WinCC archive sizing in TIA Portal V14-V21+ and SIMATIC WinCC V7.0-V8.0.
 
@@ -77,6 +77,7 @@ Unified `Hmi Tags` 30 columns:
 
 ### Check of an existing TIA project (WinCC Unified, TIA Portal V19)
 A PowerShell script reads logs, Maximum log size, segments, alarm classes, and logging tags of the open project through TIA Openness and writes them to a JSON file. It changes nothing in the project. The website processes the file in the browser and reports: limits that exceed the medium or do not keep the retention, segments that are too small or almost empty, logs without an alarm class or a storage device, logging tags without a log.
+For data logs it also shows the worst case: cyclic tags write every cycle, on-change tags once per minimum time.
 
 ### TIA Openness script (WinCC Unified, TIA Portal V19)
 TIA Portal cannot import logs and logging tags from Excel. The `WinCC_Logs_TIA_V19.ps1` script attaches to the open project and creates data logs, alarm logs, segments, logging tags (cycle, smoothing, limits, trigger), and missing HMI tags in one transaction. It asks for confirmation, keeps existing objects, rolls back on an error, and never saves the project. The main database location (Runtime settings > Storage system) must be set by the engineer. Logging cycles are multiples of 0.5 s. Checked on MTP1000 Unified Comfort in V19; other versions and devices are not verified.

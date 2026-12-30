@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { CheckCircle2, HardDrive, TriangleAlert } from 'lucide-react';
 import type { CalculatedLogItem, Language } from '../lib/types';
 import { checkLogLimits } from '../lib/calculator/logLimitCheck';
+import { WorstCase, describeWorstCase } from '../lib/calculator/worstCase';
 import { formatRetention } from '../lib/calculator/common';
 import { TIA_DEFAULT_MAX_LOG_MB } from '../lib/calculator/siemensLimits';
 import { formatCapacity } from '../lib/calculator/sizingHelpers';
@@ -14,6 +15,8 @@ interface LogLimitModalProps {
   onClose: () => void;
   logItems: CalculatedLogItem[];
   storageSizeGb: number;
+  /** Worst case of the data logs by log id. */
+  worst: Map<string, WorstCase>;
   lang: Language;
   /** An empty object removes the limits from the project. */
   onSave: (limits: Record<string, number>) => void;
@@ -23,6 +26,7 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({
   onClose,
   logItems,
   storageSizeGb,
+  worst,
   lang,
   onSave,
 }) => {
@@ -149,7 +153,9 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({
             </div>
 
             <ul className="space-y-3">
-              {check.rows.map((row) => (
+              {check.rows.map((row) => {
+                const worstLine = describeWorstCase(worst.get(row.id), row, lang);
+                return (
                 <li
                   key={row.id}
                   className="grid grid-cols-1 sm:grid-cols-[1fr_10rem] gap-2 sm:items-center rounded-lg border border-slate-200 dark:border-slate-800 p-3"
@@ -168,6 +174,11 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({
                           : `Limit too small: about ${formatRetention(row.keptDays, 'en')} will be kept.`}
                       </p>
                     )}
+                    {worstLine && (
+                      <p className={`text-xs ${worstLine.tooSmall ? 'text-amber-800 dark:text-amber-300' : 'text-slate-600 dark:text-slate-400'}`}>
+                        {worstLine.text}
+                      </p>
+                    )}
                   </div>
                   <NumericInput
                     ariaLabel={isRu ? `Предел журнала ${row.name}` : `Limit of ${row.name}`}
@@ -179,7 +190,8 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({
                     onChange={(value) => setLimits((prev) => ({ ...prev, [row.id]: value }))}
                   />
                 </li>
-              ))}
+                );
+              })}
             </ul>
             <p className="text-xs text-slate-600 dark:text-slate-400">
               {isRu

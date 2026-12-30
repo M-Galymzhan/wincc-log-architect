@@ -13,6 +13,7 @@ import type {
   UnifiedTag,
 } from './types';
 import { calculateUnified } from './calculator/unifiedEngine';
+import { WorstCase, describeWorstCase, worstCaseLogs } from './calculator/worstCase';
 import { DEFAULT_ONCHANGE_RATE, DEFAULT_ONDEMAND_RATE } from './calculator/loggingRates';
 import { isRecord, rows, sanitizeUnifiedConfig, sanitizeUnifiedTags } from './projectSchema';
 import { parseCycle, parseDataTypeString } from './tiaSchema';
@@ -264,6 +265,8 @@ export interface TiaProjectCheck {
   tags: UnifiedTag[];
   config: UnifiedConfig;
   result: UnifiedResult;
+  /** Worst case of the data logs by log id. */
+  worst: Map<string, WorstCase>;
   issues: EngineIssue[];
   /** What the check had to assume. */
   assumptions: string[];
@@ -347,6 +350,7 @@ export function checkTiaProject(
   snapshot.dataLogs.forEach((log) => checkSegments(log, 'data'));
   snapshot.alarmLogs.forEach((log) => checkSegments(log, 'alarm'));
 
+  const worst = worstCaseLogs(tags, config);
   // The same project with weekly segments shows how much space short ones waste
   const weekly = <T extends { segmentHours?: number; retentionDays?: number }>(log: T): T =>
     (log.segmentHours ?? 0) < WEEK_HOURS && (log.retentionDays ?? 0) >= 21 ? { ...log, segmentHours: WEEK_HOURS } : log;
@@ -358,10 +362,28 @@ export function checkTiaProject(
   relaxed.logItems.forEach((item, index) => {
     const now = result.logItems[index];
     if (now.totalLogMb - item.totalLogMb < Math.max(100, now.totalLogMb * 0.3)) return;
+    // Segments that look empty only because the rate was assumed are left alone
+    if ((worst.get(now.id)?.sizeMb ?? 0) > now.totalLogMb) return;
     add(
       'warning',
       `Журнал "${now.name}": сегменты по ${num(now.segmentHours)} ч почти пустые. С сегментом 7 дней на тот же срок хватит ${num(item.totalLogMb)} МБ вместо ${num(now.totalLogMb)} МБ.`,
       `Log "${now.name}": its ${num(now.segmentHours)} h segments are almost empty. With 7-day segments the same retention takes ${num(item.totalLogMb)} MB instead of ${num(now.totalLogMb)} MB.`
+    );
+  });
+
+  result.logItems.forEach((item) => {
+    // The engine already warns when the limit is too small for the usual load
+    if (item.tiaMaxLogMb === undefined || item.tiaMaxLogMb < item.totalLogMb) return;
+    const line = describeWorstCase(
+      worst.get(item.id),
+      { neededMb: item.totalLogMb, limitMb: item.tiaMaxLogMb, retentionDays: item.retentionDays },
+      lang
+    );
+    if (!line?.tooSmall) return;
+    add(
+      'warning',
+      `Журнал "${item.name}": предел ${num(item.tiaMaxLogMb)} МБ мал для худшего случая. Подробности ниже, в строке журнала.`,
+      `Log "${item.name}": the ${num(item.tiaMaxLogMb)} MB limit is too small for the worst case. See the line of the log below.`
     );
   });
 
@@ -425,5 +447,5 @@ export function checkTiaProject(
     );
   }
 
-  return { tags, config, result, issues: [...issues, ...result.issues], assumptions };
+  return { tags, config, result, worst, issues: [...issues, ...result.issues], assumptions };
 }

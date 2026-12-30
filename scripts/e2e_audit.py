@@ -424,6 +424,14 @@ def check_tia_project(page: Page) -> None:
     dialog.locator("#tia-storage-size").fill("2")
     page.wait_for_timeout(200)
     check("Он может заполниться" in issues.inner_text(), "card size changes the findings")
+    changing = {"type": "Real", "log": "Trend", "mode": "OnChange", "smoothing": "SwingingDoor", "delta": 1}
+    worst = {**project, "tags": [{"name": f"Door_{i}", "minSec": 1, "maxSec": 900, **changing} for i in range(5)]}
+    field.set_input_files({"name": "w.json", "mimeType": "application/json", "buffer": json.dumps(worst).encode()})
+    page.wait_for_timeout(300)
+    check("мал для худшего случая" in issues.inner_text() and "В худшем случае" in dialog.inner_text(), "worst case of a TIA project", issues.inner_text()[:300])
+    page.screenshot(path=ARTIFACT_DIR / "tia_worst.png")
+    field.set_input_files({"name": "p.json", "mimeType": "application/json", "buffer": json.dumps(project).encode()})
+    page.wait_for_timeout(300)
     page.screenshot(path=ARTIFACT_DIR / "tia_project.png")
     for width in (360, 768):
         page.set_viewport_size({"width": width, "height": 800})

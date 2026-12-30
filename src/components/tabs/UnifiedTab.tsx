@@ -47,6 +47,7 @@ import { ImportTagsModal } from '../ImportTagsModal';
 import { ExportTiaDropdown } from '../ExportTiaDropdown';
 import { OpennessScriptModal } from '../OpennessScriptModal';
 import { TiaProjectModal } from '../TiaProjectModal';
+import { worstCaseLogs } from '../../lib/calculator/worstCase';
 import { NumericInput } from '../ui/NumericInput';
 import { SegmentDurationInput } from '../ui/SegmentDurationInput';
 import { WorkbenchLayout } from '../workbench/WorkbenchLayout';
@@ -1592,6 +1593,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             onClose={() => setIsLimitModalOpen(false)}
             logItems={result.logItems}
             storageSizeGb={config.storageSizeGb}
+            worst={worstCaseLogs(tags, config)}
             lang={lang}
             onSave={handleSaveLimits}
           />

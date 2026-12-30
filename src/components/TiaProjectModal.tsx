@@ -6,6 +6,8 @@ import type { Language, UnifiedConfig, UnifiedTag } from '../lib/types';
 import { formatPlural } from '../lib/i18n';
 import { downloadFile } from '../lib/tiaExporter';
 import { READER_SCRIPT_NAME, generateReaderScript } from '../lib/tiaReaderScript';
+import { formatRate } from '../lib/calculator/sizingHelpers';
+import { describeWorstCase } from '../lib/calculator/worstCase';
 import { TiaSnapshot, checkTiaProject, parseTiaSnapshot } from '../lib/tiaProjectFile';
 import { Modal } from './ui/Modal';
 import { NumericInput } from './ui/NumericInput';
@@ -154,7 +156,7 @@ export const TiaProjectModal: React.FC<TiaProjectModalProps> = ({ onClose, confi
                   ? `Журналов данных ${snapshot.dataLogs.length}, журналов тревог ${snapshot.alarmLogs.length}, `
                   : `Data logs ${snapshot.dataLogs.length}, alarm logs ${snapshot.alarmLogs.length}, `}
                 {formatPlural(snapshot.tags.length, lang, ['тег архивации', 'тега архивации', 'тегов архивации'], ['logging tag', 'logging tags'])}
-                {isRu ? `. Нагрузка ${check.result.totalEntriesPerSec.toFixed(1)} зап/с.` : `. Load ${check.result.totalEntriesPerSec.toFixed(1)} rec/s.`}
+                {isRu ? `. Нагрузка ${formatRate(check.result.totalEntriesPerSec)} зап/с.` : `. Load ${formatRate(check.result.totalEntriesPerSec)} rec/s.`}
               </p>
             </div>
 
@@ -186,7 +188,13 @@ export const TiaProjectModal: React.FC<TiaProjectModalProps> = ({ onClose, confi
             <ul className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
               {check.result.logItems
                 .filter((log) => log.enabled)
-                .map((log) => (
+                .map((log) => {
+                  const worst = describeWorstCase(
+                    check.worst.get(log.id),
+                    { neededMb: log.totalLogMb, limitMb: log.tiaMaxLogMb, retentionDays: log.retentionDays },
+                    lang
+                  );
+                  return (
                   <li key={log.id} className="p-3">
                     <p className="font-semibold break-words text-slate-900 dark:text-slate-100">{log.name}</p>
                     <p className="text-xs">
@@ -194,8 +202,14 @@ export const TiaProjectModal: React.FC<TiaProjectModalProps> = ({ onClose, confi
                         ? `Срок ${log.retentionDays} дн, сегмент ${log.segmentHours} ч. По расчёту нужно ${size(log.totalLogMb)}, предел в TIA ${log.tiaMaxLogMb ? size(log.tiaMaxLogMb) : 'не задан'}.`
                         : `Retention ${log.retentionDays} d, segment ${log.segmentHours} h. Calculated ${size(log.totalLogMb)}, limit in TIA ${log.tiaMaxLogMb ? size(log.tiaMaxLogMb) : 'not set'}.`}
                     </p>
+                    {worst && (
+                      <p className={`text-xs ${worst.tooSmall ? 'font-semibold text-amber-800 dark:text-amber-300' : ''}`}>
+                        {worst.text}
+                      </p>
+                    )}
                   </li>
-                ))}
+                  );
+                })}
             </ul>
 
             {check.assumptions.length > 0 && (
