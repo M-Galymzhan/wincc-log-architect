@@ -397,6 +397,22 @@ def check_unified(browser) -> None:
         page.get_by_text(re.compile("Подобран оптимальный сегмент")).wait_for()
 
 
+# Sets the letters of a name to 6.7 px whatever width the system draws, returns the hidden height
+LETTER_67_PX = """e => {
+    const probe = document.createElement('span');
+    const style = getComputedStyle(e);
+    probe.style.cssText = 'position:absolute;white-space:pre;letter-spacing:0';
+    probe.style.font = style.font;
+    probe.textContent = 'M'.repeat(100);
+    document.body.append(probe);
+    e.style.letterSpacing = `${6.7 - probe.getBoundingClientRect().width / 100}px`;
+    probe.remove();
+    const over = e.scrollHeight - e.clientHeight;
+    e.style.letterSpacing = '';
+    return over;
+}"""
+
+
 def check_tia_project(page: Page) -> None:
     """Reader script, a file of a TIA project, findings, transfer and undo."""
     before = first_name(page).input_value()
@@ -466,10 +482,8 @@ def check_tia_project(page: Page) -> None:
         page.wait_for_timeout(200)
         box = first_name(page).evaluate("e => [e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth, e.clientHeight]")
         check(box[0] <= 1 and box[1] <= 1, f"long tag name is fully visible at {width}px", str(box))
-        # Chromium on Linux draws wider letters: 6.7 px here against 6.1 px on Windows
-        rounded = first_name(page).evaluate(
-            "e => { e.style.letterSpacing = '0.1px'; const over = e.scrollHeight - e.clientHeight; e.style.letterSpacing = ''; return over; }"
-        )
+        # A letter is about 6.1 px wide on Windows and 6.5 px on Linux; the column has room for 6.7 px
+        rounded = first_name(page).evaluate(LETTER_67_PX)
         check(rounded <= 1, f"long tag name fits with wider letters at {width}px", str(rounded))
         heights = page.evaluate("[...document.querySelectorAll('tr[data-card]')].map(r => Math.round(r.offsetHeight))")
         check(max(heights) - min(heights) <= 1, f"a long name keeps the row height at {width}px", str(heights))
