@@ -18,6 +18,7 @@ import {
   getArticleRecommendation,
   getSiemensArticle,
 } from '../lib/calculator/mlfbCatalog';
+import type { WorstCase } from '../lib/calculator/worstCase';
 import { formatRetention } from '../lib/calculator/common';
 import { getComfortModelSpecs } from '../lib/calculator/comfortEngine';
 import { getUnifiedModelSpecs } from '../lib/calculator/unifiedEngine';
@@ -37,7 +38,7 @@ interface ReportModalProps {
   onClose: () => void;
   lang: Language;
   activeTab: ActiveTab;
-  unifiedData: { config: UnifiedConfig; result: UnifiedResult };
+  unifiedData: { config: UnifiedConfig; result: UnifiedResult; worst: Map<string, WorstCase> };
   comfortData: { config: ComfortConfig; result: ComfortResult };
   proData: { config: ProfessionalConfig; result: ProfessionalResult };
 }
@@ -343,6 +344,11 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                         <td className="p-2 font-semibold text-[#00646E] dark:text-[#22C4D6]">{formatCompactSize(item.sqliteSegmentMb, lang)}</td>
                         <td className="p-2 text-right font-semibold">
                           {formatCompactSize(item.totalLogMb, lang)}
+                          {(unifiedData.worst.get(item.id)?.sizeMb ?? 0) > item.totalLogMb && (
+                            <div className="text-xs font-normal">
+                              {lang === 'ru' ? 'худший случай' : 'worst case'}: {formatCompactSize(unifiedData.worst.get(item.id)!.sizeMb, lang)}
+                            </div>
+                          )}
                           {item.tiaMaxLogMb !== undefined && (
                             <div className="text-xs font-normal">
                               {lang === 'ru' ? 'предел в TIA' : 'limit in TIA'}: {formatCompactSize(item.tiaMaxLogMb, lang)}

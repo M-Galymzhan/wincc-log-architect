@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState, useCallback, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
+import { worstCaseLogs } from '../lib/calculator/worstCase';
 import { useRouter } from 'next/navigation';
 import { ActiveTab, Language, MasterLoggingTag, ProjectState } from '../lib/types';
 import { useProjectStore } from '../hooks/useProjectStore';
@@ -406,7 +407,11 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
           onClose={() => setIsReportOpen(false)}
           lang={lang}
           activeTab={activeTab}
-          unifiedData={{ config: state.unifiedConfig, result: unifiedResult }}
+          unifiedData={{
+            config: state.unifiedConfig,
+            result: unifiedResult,
+            worst: worstCaseLogs(state.unifiedTags, state.unifiedConfig),
+          }}
           comfortData={{ config: state.comfortConfig, result: comfortResult }}
           proData={{ config: state.proConfig, result: proResult }}
         />

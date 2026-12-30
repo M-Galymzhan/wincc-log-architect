@@ -177,6 +177,8 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       [config.alarmLogs]
     );
 
+    const worst = useMemo(() => worstCaseLogs(tags, config), [tags, config]);
+
     const alarmTags: UnifiedAlarmTag[] = useMemo(() => config.alarmTags || [], [config.alarmTags]);
 
     const alarmTagSummaryByLog = useMemo(() => {
@@ -1449,6 +1451,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             totalStorageUsedMb={result.totalStorageUsedMb}
             storageOccupancyPct={result.storageOccupancyPct}
             mountPath={mountPath}
+            worst={worst}
             onCopyToast={() => onShowToast(t.toastCopied, 'success')}
           />
 
@@ -1593,7 +1596,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             onClose={() => setIsLimitModalOpen(false)}
             logItems={result.logItems}
             storageSizeGb={config.storageSizeGb}
-            worst={worstCaseLogs(tags, config)}
+            worst={worst}
             lang={lang}
             onSave={handleSaveLimits}
           />

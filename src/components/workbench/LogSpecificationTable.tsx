@@ -16,6 +16,7 @@ import {
   formatTiaTimeSpan,
 } from '../../lib/calculator/sizingHelpers';
 import { formatRetention } from '../../lib/calculator/common';
+import { WorstCase } from '../../lib/calculator/worstCase';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 
 interface UnifiedLogSpecTableProps {
@@ -28,6 +29,8 @@ interface UnifiedLogSpecTableProps {
   totalStorageUsedMb: number;
   storageOccupancyPct: number;
   mountPath: string;
+  /** Worst case of the data logs by log id. */
+  worst: Map<string, WorstCase>;
   onCopyToast?: () => void;
 }
 
@@ -42,6 +45,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
     totalStorageUsedMb,
     storageOccupancyPct,
     mountPath,
+    worst,
     onCopyToast,
   }) => {
     const { copiedId, copyText } = useCopyFeedback();
@@ -55,13 +59,46 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
       onCopyToast?.();
     };
 
+    const getWorst = (item: CalculatedLogItem) => {
+      const largest = worst.get(item.id);
+      return largest && largest.sizeMb > item.totalLogMb ? largest : undefined;
+    };
+    const hasWorst = activeLogs.some(getWorst);
+    const unlimitedTags = activeLogs.reduce((sum, item) => sum + (worst.get(item.id)?.unlimitedTags ?? 0), 0);
+    /** Second value of a cell: copies the worst case. */
+    const worstButton = (id: string, sizeMb: number, titleRu: string, titleEn: string) => (
+      <button
+        type="button"
+        onClick={() => handleCopy(id, String(Math.ceil(sizeMb)))}
+        title={lang === 'ru' ? titleRu : titleEn}
+        className="mt-1 min-h-6 inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-amber-800 dark:text-amber-300 hover:underline cursor-pointer"
+      >
+        <span>
+          {lang === 'ru' ? 'худший' : 'worst'} {Math.ceil(sizeMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')}{' '}
+          {lang === 'ru' ? 'МБ' : 'MB'}
+        </span>
+        {copiedId === id ? (
+          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+        ) : (
+          <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
+        )}
+      </button>
+    );
+
     const copyRowSummary = (item: CalculatedLogItem) => {
+      const largest = getWorst(item);
       const segSpan = formatTiaTimeSpan(item.segmentHours);
       const logSpan = formatTiaDaysSpan(item.retentionDays);
       const lines = [
         `[${item.name}]`,
         `Maximum segment size (MB): ${Math.ceil(item.sqliteSegmentMb)}`,
         `Maximum log size (MB): ${Math.ceil(item.totalLogMb)}`,
+        ...(largest
+          ? [
+              `Maximum segment size, worst case (MB): ${Math.ceil(largest.segmentMb)}`,
+              `Maximum log size, worst case (MB): ${Math.ceil(largest.sizeMb)}`,
+            ]
+          : []),
         `Segment time period: ${segSpan}`,
         `Log time period: ${logSpan}`,
         `Storage location: ${mountPath}`,
@@ -118,6 +155,7 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {activeLogs.map((item) => {
+                const largest = getWorst(item);
                 const segUnder3 = !isMssql && item.entriesPerDay > 0 && item.totalSegments < 3;
                 const segValueToCopy = String(Math.ceil(item.sqliteSegmentMb));
                 const logValueToCopy = String(Math.ceil(item.totalLogMb));
@@ -178,6 +216,16 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                           <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
                         )}
                       </button>
+                      {largest && largest.segmentMb > item.sqliteSegmentMb && (
+                        <div>
+                          {worstButton(
+                            `wseg-${item.id}`,
+                            largest.segmentMb,
+                            'Копировать Max segment size для худшего случая (MB)',
+                            'Copy Max segment size for the worst case (MB)'
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     <td className="px-3 py-2.5">
@@ -201,6 +249,13 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
                       <div className="text-xs font-mono num-tabular text-slate-600 dark:text-slate-400 mt-0.5">
                         {Math.round(item.totalLogMb).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US')} {lang === 'ru' ? 'МБ' : 'MB'} ({item.storageOccupancyPct.toFixed(1)}%)
                       </div>
+                      {largest &&
+                        worstButton(
+                          `wlog-${item.id}`,
+                          largest.sizeMb,
+                          'Копировать Max log size для худшего случая (MB)',
+                          'Copy Max log size for the worst case (MB)'
+                        )}
                     </td>
 
                     <td className="px-3 py-2.5 font-mono num-tabular">
@@ -287,6 +342,17 @@ export const UnifiedLogSpecTable: React.FC<UnifiedLogSpecTableProps> = React.mem
             </tfoot>
           </table>
         </div>
+        {hasWorst && (
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            {lang === 'ru'
+              ? 'Худший случай: теги пишут так часто, как позволяют цикл и Min. time. Для Maximum log size надёжнее он, если хватает места на носителе.'
+              : 'Worst case: tags write as often as their cycle and Min. time allow. It is the safer Maximum log size if the medium has room for it.'}
+            {unlimitedTags > 0 &&
+              (lang === 'ru'
+                ? ` Тегов, частоту которых настройки не ограничивают: ${unlimitedTags.toLocaleString('ru-RU')}. Они посчитаны как обычно.`
+                : ` Tags whose settings do not limit the rate: ${unlimitedTags.toLocaleString('en-US')}. They count with the usual rate.`)}
+          </p>
+        )}
       </section>
     );
   }

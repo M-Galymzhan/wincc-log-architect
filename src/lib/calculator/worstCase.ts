@@ -1,4 +1,4 @@
-import type { Language, UnifiedConfig, UnifiedTag } from '../types';
+import type { CalculatedLogItem, Language, UnifiedConfig, UnifiedTag } from '../types';
 import { formatRetention, resolveLogId } from './common';
 import { effectiveCycleSec, tagCount } from './loggingRates';
 import { calculateUnified } from './unifiedEngine';
@@ -6,6 +6,8 @@ import { calculateUnified } from './unifiedEngine';
 export interface WorstCase {
   /** Size of the log when every tag writes as often as its settings allow. */
   sizeMb: number;
+  /** One segment of it. */
+  segmentMb: number;
   /** Tags whose settings do not limit the rate; they count with the usual rate. */
   unlimitedTags: number;
 }
@@ -47,8 +49,18 @@ export function worstCaseLogs(tags: UnifiedTag[], config: UnifiedConfig): Map<st
   return new Map(
     calculateUnified(busiest, { ...config, headroomPct: 0 })
       .logItems.filter((log) => log.category === 'data' && log.enabled && log.entriesPerDay > 0)
-      .map((log) => [log.id, { sizeMb: log.totalLogMb, unlimitedTags: unlimited.get(log.id) ?? 0 }])
+      .map((log) => [log.id, { sizeMb: log.totalLogMb, segmentMb: log.sqliteSegmentMb, unlimitedTags: unlimited.get(log.id) ?? 0 }])
   );
+}
+
+/** Log items sized for the worst case where it is larger than the usual load. */
+export function withWorstCase(logItems: CalculatedLogItem[], worst: Map<string, WorstCase>): CalculatedLogItem[] {
+  return logItems.map((item) => {
+    const largest = worst.get(item.id);
+    return largest && largest.sizeMb > item.totalLogMb
+      ? { ...item, totalLogMb: largest.sizeMb, sqliteSegmentMb: Math.max(item.sqliteSegmentMb, largest.segmentMb) }
+      : item;
+  });
 }
 
 /** Line under a log: its worst case against the limit. Empty when it adds nothing to the usual size. */

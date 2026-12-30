@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { generateReaderScript } from '../../src/lib/tiaReaderScript';
 import { TIA_SNAPSHOT_FORMAT, checkTiaProject, parseTiaSnapshot } from '../../src/lib/tiaProjectFile';
 import { createDefaultUnifiedConfig } from '../../src/lib/projectDefaults';
-import { describeWorstCase, worstLoggingRate } from '../../src/lib/calculator/worstCase';
+import { buildOpennessPlan } from '../../src/lib/tiaOpenness';
+import { describeWorstCase, withWorstCase, worstLoggingRate } from '../../src/lib/calculator/worstCase';
 import type { UnifiedTag } from '../../src/lib/types';
 
 const log = (name: string, patch: object = {}) => ({
@@ -166,6 +167,18 @@ describe('worst case of a data log', () => {
     expect(text(check({ tags, dataLogs: [log('Trend', { maxMb: 1080 })] }))).not.toContain('worst case');
   });
 
+  it('can size the logs of the TIA script', () => {
+    const { tags, config, result, worst } = check({ tags: door(5, { minSec: 1 }) });
+    const sizes = (items: typeof result.logItems) =>
+      buildOpennessPlan(tags, config, items).dataLogs.map((entry) => [entry.segMb, entry.maxMb]);
+    expect(sizes(result.logItems)).toEqual([[4, 120]]);
+    expect(sizes(withWorstCase(result.logItems, worst))).toEqual([[36, 1080]]);
+    // Alarm logs and logs whose worst case is not larger stay as they are
+    const items = withWorstCase(result.logItems, worst);
+    expect(items[1]).toBe(result.logItems[1]);
+    expect(withWorstCase(result.logItems, new Map([['dl_tia_1', { sizeMb: 1, segmentMb: 1, unlimitedTags: 0 }]]))).toEqual(result.logItems);
+  });
+
   it('is not repeated when the limit is too small for the usual load', () => {
     const busy = check({ tags: Array.from({ length: 50 }, (_, i) => tag(`P${i}`, { factor: 1, smoothing: 'Value', delta: 1 })) });
     expect(text(busy)).toMatch(/will be kept instead of 30 d/);
@@ -177,8 +190,8 @@ describe('worst case of a data log', () => {
     const entry = worst.get('dl_tia_1')!;
     expect(entry.unlimitedTags).toBe(1);
     expect(describeWorstCase(entry, { neededMb: 1e6, retentionDays: 30 }, 'en')?.text).toMatch(/^Tags whose settings do not limit the rate: 1\./);
-    expect(describeWorstCase({ sizeMb: 10, unlimitedTags: 0 }, { neededMb: 20, retentionDays: 30 }, 'en')).toBeNull();
-    expect(describeWorstCase({ sizeMb: 200, unlimitedTags: 0 }, { neededMb: 20, limitMb: 100, retentionDays: 30 }, 'en')).toMatchObject({
+    expect(describeWorstCase({ sizeMb: 10, segmentMb: 1, unlimitedTags: 0 }, { neededMb: 20, retentionDays: 30 }, 'en')).toBeNull();
+    expect(describeWorstCase({ sizeMb: 200, segmentMb: 1, unlimitedTags: 0 }, { neededMb: 20, limitMb: 100, retentionDays: 30 }, 'en')).toMatchObject({
       tooSmall: true,
       text: expect.stringContaining('about 15 d will be kept'),
     });

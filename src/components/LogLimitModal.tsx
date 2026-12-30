@@ -41,6 +41,9 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({
     [logItems, limits, storageSizeGb]
   );
   const size = (mb: number) => `${Math.round(mb).toLocaleString(isRu ? 'ru-RU' : 'en-US')} ${isRu ? 'МБ' : 'MB'}`;
+  const worstLimit = (row: { id: string; neededMb: number }) =>
+    Math.ceil(Math.max(row.neededMb, worst.get(row.id)?.sizeMb ?? 0));
+  const hasWorst = check.rows.some((row) => worstLimit(row) > row.neededMb);
   const shortLogs = check.rows.filter((row) => row.tooSmall);
   const isSaved = logItems.some((log) => log.tiaMaxLogMb !== undefined);
   const isGood = check.status === 'ok' && shortLogs.length === 0;
@@ -94,10 +97,19 @@ export const LogLimitModal: React.FC<LogLimitModalProps> = ({
             type="button"
             onClick={() => setLimits(Object.fromEntries(check.rows.map((row) => [row.id, row.neededMb])))}
             disabled={check.rows.length === 0}
-            className="min-h-[40px] px-4 py-2 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 text-[#00646E] dark:text-[#22C4D6] text-sm font-semibold cursor-pointer disabled:opacity-50"
+            className="min-h-[40px] px-3 py-2 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 text-[#00646E] dark:text-[#22C4D6] text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
             {isRu ? 'Подставить расчётные' : 'Use calculated sizes'}
           </button>
+          {hasWorst && (
+            <button
+              type="button"
+              onClick={() => setLimits(Object.fromEntries(check.rows.map((row) => [row.id, worstLimit(row)])))}
+              className="min-h-[40px] px-3 py-2 rounded-lg border border-amber-600/50 dark:border-amber-400/50 text-amber-800 dark:text-amber-300 text-sm font-semibold cursor-pointer"
+            >
+              {isRu ? 'По худшему случаю' : 'Use the worst case'}
+            </button>
+          )}
           <button
             type="button"
             disabled={check.rows.length === 0}

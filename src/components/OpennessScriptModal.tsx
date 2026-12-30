@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Download, FileCode2 } from 'lucide-react';
 import type { CalculatedLogItem, Language, UnifiedConfig, UnifiedTag } from '../lib/types';
 import { downloadFile } from '../lib/tiaExporter';
 import { OPENNESS_SCRIPT_NAME, buildOpennessPlan, generateOpennessScript } from '../lib/tiaOpenness';
+import { withWorstCase, worstCaseLogs } from '../lib/calculator/worstCase';
 import { Modal } from './ui/Modal';
 
 interface OpennessScriptModalProps {
@@ -29,7 +30,13 @@ export const OpennessScriptModal: React.FC<OpennessScriptModalProps> = ({
   onDownloaded,
 }) => {
   const isRu = lang === 'ru';
-  const plan = useMemo(() => buildOpennessPlan(tags, config, logItems), [tags, config, logItems]);
+  const [isWorst, setIsWorst] = useState(false);
+  const worstItems = useMemo(() => withWorstCase(logItems, worstCaseLogs(tags, config)), [tags, config, logItems]);
+  const hasWorst = worstItems.some((item, index) => item !== logItems[index]);
+  const plan = useMemo(
+    () => buildOpennessPlan(tags, config, isWorst ? worstItems : logItems),
+    [tags, config, logItems, worstItems, isWorst]
+  );
   const num = (value: number) => value.toLocaleString(isRu ? 'ru-RU' : 'en-US');
   const isEmpty = plan.dataLogs.length + plan.alarmLogs.length === 0;
 
@@ -109,6 +116,40 @@ export const OpennessScriptModal: React.FC<OpennessScriptModalProps> = ({
             ? `В скрипте: журналов данных ${num(plan.dataLogs.length)}, журналов тревог ${num(plan.alarmLogs.length)}, тегов архивации ${num(plan.tags.length)}.`
             : `In the script: data logs ${num(plan.dataLogs.length)}, alarm logs ${num(plan.alarmLogs.length)}, logging tags ${num(plan.tags.length)}.`}
         </p>
+
+        {hasWorst && (
+          <fieldset className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+            <legend className="px-1 text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {isRu ? 'Размер журналов данных в TIA' : 'Size of the data logs in TIA'}
+            </legend>
+            {[false, true].map((value) => {
+              const total = (value ? worstItems : logItems)
+                .filter((item) => item.enabled)
+                .reduce((sum, item) => sum + Math.ceil(item.totalLogMb), 0);
+              const title = value
+                ? isRu
+                  ? 'Худший случай: теги пишут так часто, как позволяют настройки'
+                  : 'Worst case: tags write as often as their settings allow'
+                : isRu
+                  ? 'Обычная работа по расчёту'
+                  : 'Usual load as calculated';
+              return (
+                <label key={String(value)} className="flex min-h-[32px] items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="log-size"
+                    checked={isWorst === value}
+                    onChange={() => setIsWorst(value)}
+                    className="accent-[#00646E]"
+                  />
+                  <span>
+                    {title}. {isRu ? `Все журналы: ${num(total)} МБ.` : `All logs: ${num(total)} MB.`}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
 
         <ol className="list-decimal pl-5 space-y-1.5">
           {steps.map((step) => (

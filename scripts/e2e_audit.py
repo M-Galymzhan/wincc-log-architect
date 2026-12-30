@@ -448,6 +448,48 @@ def check_tia_project(page: Page) -> None:
     undo(page)
     check(first_name(page).input_value() == before, "undo brings the calculator back")
 
+    long_name = "Demo_Conveyor_Drive_1_AI_DB_ai.status.actualSpeed"
+    worst["tags"][0]["name"] = long_name
+    page.get_by_role("button", name="Проверить проект TIA").click()
+    field.set_input_files({"name": "w.json", "mimeType": "application/json", "buffer": json.dumps(worst).encode()})
+    dialog.get_by_role("button", name="Открыть в калькуляторе").click()
+    dialog.wait_for(state="detached")
+    section = page.locator("section", has_text="Уставки по каждому журналу")
+    check("худший 1 080 МБ" in section.inner_text().replace("\u00a0", " "), "settings table shows the worst case", section.inner_text()[:400])
+    for width in (360, 768, 1280, 1440):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(200)
+        box = first_name(page).evaluate("e => [e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth, e.clientHeight]")
+        check(box[0] <= 1 and box[1] <= 1, f"long tag name is fully visible at {width}px", str(box))
+        heights = page.evaluate("[...document.querySelectorAll('tr[data-card]')].map(r => Math.round(r.offsetHeight))")
+        check(max(heights) - min(heights) <= 1, f"a long name keeps the row height at {width}px", str(heights))
+        first_name(page).scroll_into_view_if_needed()
+        page.screenshot(path=ARTIFACT_DIR / f"long_name_{width}.png")
+    section.scroll_into_view_if_needed()
+    page.screenshot(path=ARTIFACT_DIR / "worst_table.png")
+    first_name(page).press("End")
+    first_name(page).press("Enter")
+    check(first_name(page).input_value() == long_name, "Enter adds no line to a tag name")
+
+    page.get_by_role("button", name="Экспорт TIA").first.click()
+    page.get_by_role("menuitem", name=re.compile("Скрипт для TIA Portal")).click()
+    for label, size in (("Обычная работа", b'"maxMb":120,'), ("Худший случай", b'"maxMb":1080,')):
+        dialog.get_by_role("radio", name=re.compile(label)).check()
+        with page.expect_download() as download:
+            dialog.get_by_role("button", name=re.compile("Скачать скрипт")).click()
+        script = Path(tempfile.mkdtemp()) / "write.ps1"
+        download.value.save_as(script)
+        check(size in script.read_bytes(), f"script size: {label}")
+    page.screenshot(path=ARTIFACT_DIR / "script_worst.png")
+    page.keyboard.press("Escape")
+
+    page.get_by_role("button", name="Проверить, заполнится ли носитель").click()
+    dialog.get_by_role("button", name="По худшему случаю").click()
+    check(dialog.locator("input").first.input_value() == "1080", "limit dialog fills in the worst case")
+    page.screenshot(path=ARTIFACT_DIR / "limit_worst.png")
+    page.keyboard.press("Escape")
+    undo(page)
+
 
 def check_plan(browser) -> None:
     with scenario(browser, "plan unified") as page:
@@ -661,7 +703,7 @@ def check_mobile(browser) -> None:
     with scenario(browser, "mobile cards", viewport={"width": 360, "height": 780}, has_touch=True, is_mobile=True) as page:
         cards = """() => [...document.querySelectorAll('tr[data-card]')].flatMap(card => {
             const box = card.getBoundingClientRect();
-            return [...card.querySelectorAll('td, input, select, button')].filter(el => {
+            return [...card.querySelectorAll('td, input, textarea, select, button')].filter(el => {
                 const r = el.getBoundingClientRect();
                 return r.right > Math.min(box.right, innerWidth) + 1 || r.bottom > box.bottom + 1 || r.width < 14;
             }).map(el => el.ariaLabel || el.dataset.label || el.tagName);
@@ -682,7 +724,7 @@ def check_mobile(browser) -> None:
             page.wait_for_timeout(300)
             found = page.evaluate(cards)
             check(not found, f"{section} cards of a long list hold every field", str(found[:5]))
-            check("300" in page.locator("tr[data-card]").last.evaluate("el => el.innerText + [...el.querySelectorAll('input')].map(i => i.value)"), f"{section} long list scrolls to the last card")
+            check("300" in page.locator("tr[data-card]").last.evaluate("el => el.innerText + [...el.querySelectorAll('input, textarea')].map(i => i.value)"), f"{section} long list scrolls to the last card")
         open_page(page, "/ru/unified")
         page.get_by_role("button", name=re.compile("^Тревоги")).click()
         check(not page.evaluate(cards), "alarm cards hold every field", str(page.evaluate(cards)[:5]))

@@ -3,7 +3,7 @@
 Инженерный калькулятор архивов, ресурса флеш-памяти, нагрузки сети и таблиц тегов для **Siemens TIA Portal (V14-V21+)** и **SIMATIC WinCC V7/V8**.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.8.1-00646E?style=for-the-badge" alt="Version 3.8.1" />
+  <img src="https://img.shields.io/badge/Version-3.8.2-00646E?style=for-the-badge" alt="Version 3.8.2" />
   <img src="https://img.shields.io/badge/Next.js-16.5-black?style=for-the-badge&logo=next.js" alt="Next.js" />
   <img src="https://img.shields.io/badge/React-19.3-blue?style=for-the-badge&logo=react" alt="React" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-4-38B2AC?style=for-the-badge&logo=tailwind-css" alt="Tailwind CSS" />
@@ -13,7 +13,7 @@
 
 Рабочая версия: https://wincc-log-architect.vercel.app
 
-## Возможности (v3.8.1)
+## Возможности (v3.8.2)
 
 ### 1. WinCC Unified (Basic, Comfort MTP700-2200 и PC Runtime)
 - Модели: **Unified Basic MTP400-1200** (50 тегов, 10 журналов, журнал и сегмент до 50 МБ, только USB), **Unified Comfort MTP700-2200** (5000 тегов, 50 журналов, цикл от 500 мс) и **PC Runtime**.
@@ -91,6 +91,7 @@ python scripts/e2e_audit.py
 
 ## История версий
 
+- **v3.8.2** (2026-12-30): Худший случай виден в таблице уставок и в отчёте, его можно выбрать в окне пределов и в скрипте для TIA Portal. Длинные имена тегов переносятся на вторую строку.
 - **v3.8.1** (2026-12-30): Худший случай для журналов данных Unified: сколько места нужно, если теги пишут так часто, как позволяют цикл и минимальное время. Предел из TIA сравнивается и с ним.
 - **v3.8.0** (2026-12-30): Проверка готового проекта TIA Portal V19. Скрипт только читает журналы, пределы, сегменты и теги архивации WinCC Unified, сайт показывает ошибки и открывает проект в калькуляторе.
 - **v3.7.0** (2026-12-30): Размер тревоги Unified считается по длине текста, числу языков и кириллице. Пределы журналов из TIA Portal сохраняются в проекте, видны в отчёте и дают предупреждения. Новая страница на русском и английском: почему заполняется карта SD-X51. Сохранение, загрузка и сброс собраны в меню «Проект», мелкий текст стал крупнее.
