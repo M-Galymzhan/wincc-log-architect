@@ -393,6 +393,54 @@ def check_unified(browser) -> None:
         page.get_by_text(re.compile("Подобран оптимальный сегмент")).wait_for()
 
 
+def check_tia_project(page: Page) -> None:
+    """Reader script, a file of a TIA project, findings, transfer and undo."""
+    before = first_name(page).input_value()
+    page.get_by_role("button", name="Проверить проект TIA").click()
+    dialog = page.get_by_role("dialog")
+    with page.expect_download() as download:
+        dialog.get_by_role("button", name=re.compile("Скачать скрипт")).click()
+    script = Path(tempfile.mkdtemp()) / "read.ps1"
+    download.value.save_as(script)
+    body = script.read_bytes()
+    check(body.startswith(b"\xef\xbb\xbf#") and b".Create(" not in body, "reader script has a BOM and creates nothing")
+
+    field = page.locator("#tia-project-file")
+    field.set_input_files({"name": "x.json", "mimeType": "application/json", "buffer": b"{}"})
+    dialog.get_by_role("alert").wait_for()
+    log = {"hours": 720, "maxMb": 1000, "segHours": 24, "segMb": 100, "device": "SDX51"}
+    project = {
+        "format": "wincc-log-architect/tia-logs", "version": 1, "project": "Demo", "device": "HMI_1 / HMI_RT_1",
+        "types": ["MTP1000 Unified Comfort"], "tagCount": 4, "skipped": 0,
+        "dataLogs": [{"name": "Trend", **log}], "alarmLogs": [{"name": "Alarms", "classes": [], **log}], "auditLogs": [],
+        "tags": [{"name": f"Line_{i}", "type": "Real", "log": "Trend", "mode": "Cyclic", "cycle": "T1s", "factor": 1} for i in range(1, 5)],
+    }
+    field.set_input_files({"name": "p.json", "mimeType": "application/json", "buffer": json.dumps(project).encode()})
+    issues = dialog.locator("#tia-project-issues")
+    issues.wait_for()
+    text = issues.inner_text()
+    check("не назначен класс: Alarms" in text and "Trend" in text, "findings of a TIA project", text[:300])
+    check(dialog.get_by_role("alert").count() == 0, "the error goes away with a good file")
+    dialog.locator("#tia-storage-size").fill("2")
+    page.wait_for_timeout(200)
+    check("Он может заполниться" in issues.inner_text(), "card size changes the findings")
+    page.screenshot(path=ARTIFACT_DIR / "tia_project.png")
+    for width in (360, 768):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.wait_for_timeout(150)
+        check(
+            page.evaluate("(() => { const d = document.querySelector('[role=dialog]'); return d.scrollWidth <= d.clientWidth + 1; })()"),
+            f"TIA project dialog fits {width}px",
+        )
+        page.screenshot(path=ARTIFACT_DIR / f"tia_project_{width}.png")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    dialog.get_by_role("button", name="Открыть в калькуляторе").click()
+    dialog.wait_for(state="detached")
+    check(first_name(page).input_value() == "Line_1" and "4 тег" in rail(page), "TIA project opens in the calculator", rail(page)[:200])
+    undo(page)
+    check(first_name(page).input_value() == before, "undo brings the calculator back")
+
+
 def check_plan(browser) -> None:
     with scenario(browser, "plan unified") as page:
         open_page(page, "/ru/unified")
@@ -449,6 +497,8 @@ def check_plan(browser) -> None:
         check(dialog.locator("input").first.input_value() == "40000", "limits survive a reload")
         dialog.get_by_role("button", name="Убрать пределы").click()
         check("Он может заполниться" not in rail(page), "limits can be removed")
+
+        check_tia_project(page)
 
         entry = page.get_by_text("Одна тревога займёт около")
         check("360" in entry.inner_text(), "alarm size without settings")

@@ -1,4 +1,4 @@
-# Siemens WinCC Log & Storage Architect (v3.7.0)
+# Siemens WinCC Log & Storage Architect (v3.8.0)
 > Engineering archive sizing, Flash endurance (TBW) modeling, Master Logging Tags editor, and TIA Portal (V14-V21+) / WinCC V7-V8 export workbench for Siemens WinCC Unified (SQLite WAL & MS SQL Server), Comfort/RT Advanced (RDB/CSV), and WinCC Professional (MS SQL Server).
 
 ## Core Capabilities
@@ -8,6 +8,7 @@
 - **Reverse calculation (Unified, Comfort)**: enter the retention, get the fastest logging cycle, segment period, or number of logs that fit; the medium size needed to keep the wanted cycles is shown.
 - **Log limit check (Unified)**: compares the Maximum log size values from TIA Portal with the real capacity of the medium. A new log in TIA Portal V19 starts at 1000 MB, so two logs can fill a 2 GB card. The entered limits are saved with the project.
 - **Alarm entry size (Unified)**: 300 B (SQLite) or 2,000 B (MS SQL) plus the text per character and language: at least 1 B or 2 B; 2 B for Cyrillic in SQLite is an estimate.
+- **Check of an existing TIA Portal V19 project (WinCC Unified)**: a read-only TIA Openness script exports logs, limits, segments, and logging tags to a file; the website finds configuration mistakes and opens the project in the calculator.
 - **Master Logging Tags Hub & TIA Portal Export**: Swinging Door, deadband, and limit-scope modeling; cross-platform compatibility checks; import that merges the Hmi Tags and Logging Config sheets; export to TIA Portal XLSX that preserves connection, PLC type, path, scaling, and comments (30-column Unified / 27-column Comfort Hmi Tags + Substitute Value Usage + Logging Config), a TIA Openness PowerShell script that creates logs, segments, and logging tags in an open TIA Portal V19 WinCC Unified project, and RFC 4180 formula-safe UTF-8 BOM CSV.
 - **ISA-18.2 / IEC 62682 Alarm Rationalization**: 4-tier operator workload analysis (< 6 acceptable, 6-12 manageable, 12-30 demanding, > 30 alarms/h overload / alarm flood).
 - **Industrial Ethernet Bandwidth**: S7comm / OMS+ / OPC UA polling bandwidth, packet rate, and 100BASE-TX saturation.

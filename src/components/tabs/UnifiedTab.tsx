@@ -46,6 +46,7 @@ import { planUnified, type SizingPlan } from '../../lib/calculator/sizingPlan';
 import { ImportTagsModal } from '../ImportTagsModal';
 import { ExportTiaDropdown } from '../ExportTiaDropdown';
 import { OpennessScriptModal } from '../OpennessScriptModal';
+import { TiaProjectModal } from '../TiaProjectModal';
 import { NumericInput } from '../ui/NumericInput';
 import { SegmentDurationInput } from '../ui/SegmentDurationInput';
 import { WorkbenchLayout } from '../workbench/WorkbenchLayout';
@@ -83,7 +84,7 @@ import { importToast } from '../ImportTagsModal';
 import { StarterNotice } from '../workbench/StarterNotice';
 import { createDefaultUnifiedTags, createDefaultUnifiedConfig } from '../../lib/projectDefaults';
 import { isStarterList, withoutStarterAlarms } from '../../lib/starterExample';
-import { Plus, Trash2, Layers, Bell, Cpu, Upload, Database, Wand2, Target } from 'lucide-react';
+import { Plus, Trash2, Layers, Bell, Cpu, Upload, Database, Wand2, Target, FileSearch } from 'lucide-react';
 
 interface UnifiedTabProps {
   tags: UnifiedTag[];
@@ -152,6 +153,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
     const [isScriptModalOpen, setIsScriptModalOpen] = useState(false);
     const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
+    const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
     const [isLimitModalOpen, setIsLimitModalOpen] = useState(false);
     const [confirmState, setConfirmState] = useState<{
       open: boolean;
@@ -984,6 +986,14 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  onClick={() => setIsProjectModalOpen(true)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 bg-[#E6F4F5] dark:bg-[#00646E]/25 text-[#00646E] dark:text-[#22C4D6] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                >
+                  <FileSearch className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'ru' ? 'Проверить проект TIA' : 'Check a TIA project'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setIsPlanModalOpen(true)}
                   className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#00646E]/40 dark:border-[#22C4D6]/40 bg-[#E6F4F5] dark:bg-[#00646E]/25 text-[#00646E] dark:text-[#22C4D6] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
                 >
@@ -1558,6 +1568,22 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               { label: lang === 'ru' ? 'Журналов данных' : 'Data logs', value: String(plan.dataLogCount) },
             ]}
             onApply={handleApplyPlan}
+          />
+        )}
+
+        {isProjectModalOpen && (
+          <TiaProjectModal
+            onClose={() => setIsProjectModalOpen(false)}
+            config={config}
+            lang={lang}
+            onApply={(nextTags, nextConfig) =>
+              onApply(
+                (project) => ({ ...project, unifiedTags: nextTags, unifiedConfig: nextConfig }),
+                lang === 'ru'
+                  ? `Проект TIA открыт, тегов архивации: ${nextTags.length}`
+                  : `TIA project opened, logging tags: ${nextTags.length}`
+              )
+            }
           />
         )}
 
