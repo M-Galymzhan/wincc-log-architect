@@ -39,6 +39,9 @@ import { buildBulkRows } from '../../lib/bulkTags';
 import { masterBaseRate, masterLoggingRate } from '../../lib/calculator/loggingRates';
 import { formatRate } from '../../lib/calculator/sizingHelpers';
 import { importToast } from '../ImportTagsModal';
+import { StarterNotice } from '../workbench/StarterNotice';
+import { createDefaultMasterTags } from '../../lib/projectDefaults';
+import { isStarterList } from '../../lib/starterExample';
 import {
   generateTiaPortalCsv,
   generateTiaPortalXlsx,
@@ -154,6 +157,17 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
       setMasterTags((prev) => [...prev, next]);
       setEditingId(next.id);
     };
+
+    const isStarter = useMemo(
+      () => isStarterList(masterTags, createDefaultMasterTags(lang)),
+      [masterTags, lang]
+    );
+    const handleClearStarter = () =>
+      onApply(
+        (project) => ({ ...project, masterTags: [] }),
+        lang === 'ru' ? 'Пример убран' : 'Example removed',
+        'info'
+      );
 
     const handleImportTags = (parsed: ParsedTagItem[], mode: 'append' | 'replace') => {
       const converted = convertToMasterTags(parsed);
@@ -490,6 +504,15 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           mobileSummarySecondaryValue={`-${stats.savedPct}%`}
           warningCount={stats.comfortIssueCount}
         >
+          {isStarter && (
+            <StarterNotice
+              lang={lang}
+              tagCount={masterTags.reduce((sum, tag) => sum + tag.count, 0)}
+              onImport={() => setIsImportModalOpen(true)}
+              onClear={handleClearStarter}
+            />
+          )}
+
           {/* 1. Sync & Direct Export Bar */}
           <section className="workbench-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -1177,6 +1200,7 @@ export const MasterTagsTab: React.FC<MasterTagsTabProps> = React.memo(
           isOpen={isImportModalOpen}
           onClose={() => setIsImportModalOpen(false)}
           onImport={handleImportTags}
+          replaceByDefault={isStarter}
           tab="master_tags"
           lang={lang}
         />

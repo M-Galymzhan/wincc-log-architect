@@ -50,6 +50,9 @@ import { buildBulkRows } from '../../lib/bulkTags';
 import { PRO_FAST_MAX_CYCLE_SEC, isProFastTag } from '../../lib/calculator/loggingRates';
 import { PRO_RECOMMENDED_SEGMENT_GB } from '../../lib/calculator/siemensLimits';
 import { importToast } from '../ImportTagsModal';
+import { StarterNotice } from '../workbench/StarterNotice';
+import { createDefaultProTags, createDefaultProConfig } from '../../lib/projectDefaults';
+import { isStarterList, withoutStarterAlarms } from '../../lib/starterExample';
 import {
   Plus,
   Trash2,
@@ -203,9 +206,34 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
       );
     };
 
+    const isStarter = useMemo(
+      () => isStarterList(tags, createDefaultProTags(lang)),
+      [tags, lang]
+    );
+    const handleClearStarter = () =>
+      onApply(
+        (project) => ({
+          ...project,
+          proTags: [],
+          proConfig: withoutStarterAlarms(project.proConfig, createDefaultProConfig()),
+        }),
+        lang === 'ru' ? 'Пример убран' : 'Example removed',
+        'info'
+      );
+
     const handleImportTags = (parsed: ParsedTagItem[], mode: 'append' | 'replace') => {
       const converted = convertToProfessionalTags(parsed);
-      applyTags((prev) => (mode === 'replace' ? converted : [...prev, ...converted]), importToast(converted.length, [], lang), 'success');
+      onApply(
+        (project) => ({
+          ...project,
+          proTags: mode === 'replace' ? converted : [...project.proTags, ...converted],
+          proConfig:
+            isStarter && mode === 'replace'
+              ? withoutStarterAlarms(project.proConfig, createDefaultProConfig())
+              : project.proConfig,
+        }),
+        importToast(converted.length, [], lang)
+      );
     };
 
     const filteredTags = useMemo(() => {
@@ -458,6 +486,15 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           mobileSummarySecondaryValue={`${result.totalAttachedSegments}/${result.maxAttachedSegments}`}
           warningCount={result.warnings.length}
         >
+          {isStarter && (
+            <StarterNotice
+              lang={lang}
+              tagCount={tags.reduce((sum, tag) => sum + tag.count, 0)}
+              onImport={() => setIsImportModalOpen(true)}
+              onClear={handleClearStarter}
+            />
+          )}
+
           {/* 1. SQL Server Parameters */}
           <section className="workbench-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -661,97 +698,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
             </div>
           </section>
 
-          {/* 2. SQL Server Archives Breakdown */}
-          {result.archiveItems.length > 0 && (
-            <section className="workbench-panel p-4 sm:p-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <Database className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {lang === 'ru' ? 'Сегментация баз данных SQL Server' : 'SQL Server Archive Segmentation'}
-                </h2>
-              </div>
-              <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs min-w-[540px]">
-                  <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
-                    <tr>
-                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'База / Архив' : 'Archive DB'}</th>
-                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Сегментов' : 'Segments'}</th>
-                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? '1 сегмент .mdf' : 'Single .mdf'}</th>
-                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Всего MDF' : 'Total MDF'}</th>
-                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Путь' : 'Path'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono num-tabular">
-                    {result.archiveItems.map((arch) => {
-                      const mdfVal = `${arch.segmentMdfGb.toFixed(2)} GB`;
-                      const totVal = `${arch.sizeGb.toFixed(2)} GB`;
-                      return (
-                        <tr key={arch.id}>
-                          <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">
-                            {arch.name}
-                          </td>
-                          <td className="px-3 py-2">{arch.segmentCount}</td>
-                          <td
-                            className={`px-3 py-2 font-semibold ${
-                              arch.expressSegmentExceeded
-                                ? 'text-red-700 dark:text-red-400'
-                                : 'text-[#00646E] dark:text-[#22C4D6]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleCopyValue(`${arch.id}-mdf`, mdfVal)}
-                              title={lang === 'ru' ? 'Копировать размер сегмента' : 'Copy segment size'}
-                              className="inline-flex items-center gap-1 hover:underline cursor-pointer"
-                            >
-                              <span>{mdfVal}</span>
-                              {copiedKey === `${arch.id}-mdf` ? (
-                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
-                              ) : (
-                                <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="px-3 py-2 font-semibold">
-                            <button
-                              type="button"
-                              onClick={() => handleCopyValue(`${arch.id}-tot`, totVal)}
-                              title={lang === 'ru' ? 'Копировать общий объем' : 'Copy total size'}
-                              className="inline-flex items-center gap-1 hover:underline cursor-pointer"
-                            >
-                              <span>{totVal}</span>
-                              {copiedKey === `${arch.id}-tot` ? (
-                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
-                              ) : (
-                                <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400 max-w-[220px]">
-                            <button
-                              type="button"
-                              onClick={() => handleCopyValue(`${arch.id}-path`, arch.path)}
-                              title={arch.path}
-                              className="inline-flex items-center gap-1 max-w-full hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer"
-                            >
-                              <span className="truncate">{arch.path}</span>
-                              {copiedKey === `${arch.id}-path` ? (
-                                <Check className="w-3 h-3 shrink-0 text-emerald-600" aria-hidden="true" />
-                              ) : (
-                                <Copy className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
-                              )}
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-
-          {/* 3. Tags & Alarms Workbench */}
+          {/* 2. Tags & Alarms Workbench */}
           <section className="workbench-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold">
@@ -967,6 +914,96 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
               />
             )}
           </section>
+
+          {/* 3. SQL Server Archives Breakdown */}
+          {result.archiveItems.length > 0 && (
+            <section className="workbench-panel p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Database className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {lang === 'ru' ? 'Сегментация баз данных SQL Server' : 'SQL Server Archive Segmentation'}
+                </h2>
+              </div>
+              <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs min-w-[540px]">
+                  <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+                    <tr>
+                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'База / Архив' : 'Archive DB'}</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Сегментов' : 'Segments'}</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? '1 сегмент .mdf' : 'Single .mdf'}</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Всего MDF' : 'Total MDF'}</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">{lang === 'ru' ? 'Путь' : 'Path'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono num-tabular">
+                    {result.archiveItems.map((arch) => {
+                      const mdfVal = `${arch.segmentMdfGb.toFixed(2)} GB`;
+                      const totVal = `${arch.sizeGb.toFixed(2)} GB`;
+                      return (
+                        <tr key={arch.id}>
+                          <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">
+                            {arch.name}
+                          </td>
+                          <td className="px-3 py-2">{arch.segmentCount}</td>
+                          <td
+                            className={`px-3 py-2 font-semibold ${
+                              arch.expressSegmentExceeded
+                                ? 'text-red-700 dark:text-red-400'
+                                : 'text-[#00646E] dark:text-[#22C4D6]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(`${arch.id}-mdf`, mdfVal)}
+                              title={lang === 'ru' ? 'Копировать размер сегмента' : 'Copy segment size'}
+                              className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                            >
+                              <span>{mdfVal}</span>
+                              {copiedKey === `${arch.id}-mdf` ? (
+                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
+                              )}
+                            </button>
+                          </td>
+                          <td className="px-3 py-2 font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(`${arch.id}-tot`, totVal)}
+                              title={lang === 'ru' ? 'Копировать общий объем' : 'Copy total size'}
+                              className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                            >
+                              <span>{totVal}</span>
+                              {copiedKey === `${arch.id}-tot` ? (
+                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-3 h-3 opacity-60" aria-hidden="true" />
+                              )}
+                            </button>
+                          </td>
+                          <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400 max-w-[220px]">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(`${arch.id}-path`, arch.path)}
+                              title={arch.path}
+                              className="inline-flex items-center gap-1 max-w-full hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer"
+                            >
+                              <span className="truncate">{arch.path}</span>
+                              {copiedKey === `${arch.id}-path` ? (
+                                <Check className="w-3 h-3 shrink-0 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
+                              )}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </WorkbenchLayout>
 
         <BulkAddModal
@@ -1006,6 +1043,7 @@ export const ProfessionalTab: React.FC<ProfessionalTabProps> = React.memo(
           isOpen={isImportModalOpen}
           onClose={() => setIsImportModalOpen(false)}
           onImport={handleImportTags}
+          replaceByDefault={isStarter}
           tab="professional"
           lang={lang}
         />

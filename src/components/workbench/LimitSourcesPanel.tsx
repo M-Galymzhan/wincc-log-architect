@@ -1,19 +1,23 @@
 'use client';
 
 import React from 'react';
-import { BookOpen, ExternalLink } from 'lucide-react';
+import { BookOpen, ExternalLink, MessageSquareWarning } from 'lucide-react';
 import { ActiveTab, Language } from '../../lib/types';
+import { translations } from '../../lib/i18n';
+import { feedbackUrl } from '../../lib/version';
 import { LIMIT_REFERENCES, SOURCE_DOCUMENTS } from '../../lib/calculator/siemensLimits';
 
 /** Every limit the calculator uses, with the document it was taken from. */
-export const LimitSourcesPanel: React.FC<{ lang: Language; activeTab: ActiveTab }> = React.memo(
-  ({ lang, activeTab }) => {
+export const LimitSourcesPanel: React.FC<{ lang: Language; activeTab: ActiveTab; page: string }> = React.memo(
+  ({ lang, activeTab, page }) => {
     const isRu = lang === 'ru';
+    const t = translations[lang];
     const rows = LIMIT_REFERENCES.filter(
       (row) => activeTab === 'master_tags' || row.platform === activeTab
     );
 
     return (
+      <>
       <details className="workbench-panel mt-6 group no-print">
         <summary className="px-4 sm:px-5 py-3.5 flex items-center gap-2 cursor-pointer text-sm font-semibold text-slate-900 dark:text-slate-100">
           <BookOpen className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
@@ -62,6 +66,19 @@ export const LimitSourcesPanel: React.FC<{ lang: Language; activeTab: ActiveTab 
           </table>
         </div>
       </details>
+      <div className="mt-3 px-1 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-400 no-print">
+        <a
+          href={feedbackUrl(lang, page)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold inline-flex items-center gap-1.5"
+        >
+          <MessageSquareWarning className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
+          {t.feedbackBtn}
+        </a>
+        <span>{t.feedbackHint}</span>
+      </div>
+      </>
     );
   }
 );

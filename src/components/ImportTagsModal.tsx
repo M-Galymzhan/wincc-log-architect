@@ -26,6 +26,8 @@ interface ImportTagsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onImport: (tags: ParsedTagItem[], mode: 'append' | 'replace') => void;
+  /** The list holds only the example, so imported tags should take its place. */
+  replaceByDefault?: boolean;
   tab?: ActiveTab;
   lang: Language;
 }
@@ -34,6 +36,7 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
   isOpen,
   onClose,
   onImport,
+  replaceByDefault = false,
   lang,
 }) => {
   const t = translations[lang];
@@ -43,14 +46,15 @@ export const ImportTagsModal: React.FC<ImportTagsModalProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [parseResult, setParseResult] = useState<ImportParseResult | null>(null);
-  const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
+  const [chosenMode, setImportMode] = useState<'append' | 'replace' | null>(null);
+  const importMode = chosenMode ?? (replaceByDefault ? 'replace' : 'append');
 
   const handleClose = useCallback(() => {
     setSelectedFile(null);
     setParseResult(null);
     setIsProcessing(false);
     setIsDragging(false);
-    setImportMode('append');
+    setImportMode(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
     onClose();
   }, [onClose]);

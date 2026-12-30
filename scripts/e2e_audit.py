@@ -282,6 +282,80 @@ def check_exchange(browser) -> None:
             check(True, "TIA export without logging parameters is explained")
 
 
+def check_share(browser) -> None:
+    with scenario(browser, "share link") as page:
+        open_page(page, "/ru/unified")
+        first_name(page).fill("Shared_Tag")
+        page.get_by_role("button", name="Поделиться").first.click()
+        field = page.get_by_label("Ссылка на расчёт")
+        page.wait_for_function("el => el.value.includes('#calc=')", arg=field.element_handle())
+        link = field.input_value()
+        check("Shared_Tag" not in link and "/ru/unified#calc=1." in link, "link to the calculation", link[:60])
+        feedback = page.locator("main").get_by_role("link", name="Сообщить об ошибке").get_attribute("href")
+        check(feedback.startswith("https://github.com/M-Galymzhan/wincc-log-architect/issues/new?body="), "feedback link", feedback)
+
+    with scenario(browser, "open a shared link") as page:
+        page.goto(link, wait_until="networkidle")
+        page.get_by_text("Открыт расчёт из ссылки").wait_for()
+        check(first_name(page).input_value() == "Shared_Tag", "new visitor sees the shared calculation at once")
+        check("#calc" not in page.url, "the link data leaves the address bar", page.url[:60])
+
+        first_name(page).fill("My_Own_Tag")
+        page.wait_for_timeout(500)
+        page.goto(link, wait_until="networkidle")
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("button", name="Оставить мой").last.click()
+        check(first_name(page).input_value() == "My_Own_Tag", "own calculation is kept on request")
+        page.evaluate("link => { location.hash = link.split('#')[1]; }", link)
+        dialog.get_by_role("button", name="Открыть", exact=True).click()
+        check(first_name(page).input_value() == "Shared_Tag", "own calculation is replaced after a confirmation")
+        undo(page)
+        check(first_name(page).input_value() == "My_Own_Tag", "opening a link can be undone")
+
+        page.goto(link[: len(link) // 2], wait_until="networkidle")
+        page.get_by_text("Ссылка на расчёт повреждена").wait_for()
+        check(first_name(page).input_value() == "My_Own_Tag", "damaged link changes nothing")
+
+
+def check_starter(browser) -> None:
+    starter = "Пример расчёта"
+    with scenario(browser, "starter example") as page:
+        open_page(page, "/ru/unified")
+        notice = page.get_by_role("region", name=starter)
+        check(notice.count() == 1 and "280 тегов" in notice.inner_text(), "a new visitor is told about the example")
+        add = page.get_by_role("button", name="Добавить тег").bounding_box()["y"]
+        check(add < 1000, "tags are close to the top", f"{add:.0f}px")
+        notice.get_by_role("button", name="Импорт из TIA").click()
+        page.get_by_role("dialog").wait_for()
+        page.keyboard.press("Escape")
+        first_name(page).fill("My_Tag")
+        check(notice.count() == 0, "the notice leaves after the first edit")
+        undo(page)
+        notice.get_by_role("button", name="Начать с нуля").click()
+        check(page.get_by_label("Имя тега", exact=True).count() == 0 and notice.count() == 0, "starting from scratch empties the list")
+        check("(0)" in page.get_by_role("button", name=re.compile("^Тревоги")).inner_text(), "example alarms leave too")
+        check("NaN" not in rail(page), "empty calculation has no NaN")
+        undo(page)
+        check(notice.count() == 1, "removing the example can be undone")
+        for section in ("/comfort", "/professional", "/master-tags"):
+            open_page(page, f"/ru{section}")
+            notice.get_by_role("button", name="Начать с нуля").click()
+            check(notice.count() == 0 and "NaN" not in page.locator("main").inner_text(), f"{section} starts from scratch")
+
+    with scenario(browser, "import over the example") as page:
+        open_page(page, "/ru/unified")
+        page.get_by_role("button", name="Экспорт TIA").first.click()
+        with page.expect_download() as download:
+            page.get_by_role("menuitem").first.click()
+        path = Path(tempfile.mkdtemp()) / "tags.xlsx"
+        download.value.save_as(path)
+        page.get_by_role("button", name="Импорт из TIA").click()
+        page.locator("#tia-import-file-input").set_input_files(path)
+        page.get_by_role("button", name=re.compile("Импортировать")).click()
+        page.get_by_text(re.compile("Импортировано тегов")).wait_for()
+        check(page.get_by_label("Имя тега", exact=True).count() == 4, "imported tags take the place of the example")
+
+
 def check_unified(browser) -> None:
     with scenario(browser, "unified platforms") as page:
         open_page(page, "/en/unified")
@@ -420,6 +494,37 @@ def check_mobile(browser) -> None:
         page.screenshot(path=ARTIFACT_DIR / "mobile_drawer.png")
         check(True, "mobile summary opens")
 
+    with scenario(browser, "mobile cards", viewport={"width": 360, "height": 780}, has_touch=True, is_mobile=True) as page:
+        cards = """() => [...document.querySelectorAll('tr[data-card]')].flatMap(card => {
+            const box = card.getBoundingClientRect();
+            return [...card.querySelectorAll('td, input, select, button')].filter(el => {
+                const r = el.getBoundingClientRect();
+                return r.right > Math.min(box.right, innerWidth) + 1 || r.bottom > box.bottom + 1 || r.width < 14;
+            }).map(el => el.ariaLabel || el.dataset.label || el.tagName);
+        })"""
+        for section in SECTIONS[1:]:
+            open_page(page, f"/ru{section}")
+            check(page.locator("tr[data-card]").count() > 0 and not page.evaluate(cards), f"{section} cards hold every field", str(page.evaluate(cards)[:5]))
+            page.locator("tr[data-card]").first.scroll_into_view_if_needed()
+            page.screenshot(path=ARTIFACT_DIR / f"cards_{section[1:]}.png")
+            page.get_by_role("button", name="Пакет +N").click()
+            dialog = page.get_by_role("dialog")
+            dialog.locator("input").first.fill("300")
+            dialog.get_by_role("radio").nth(1).check()
+            dialog.get_by_role("button", name="Добавить", exact=True).click()
+            page.wait_for_timeout(300)
+            box = page.locator("div.overflow-y-auto:has(> table)")
+            box.evaluate("el => { el.scrollTop = el.scrollHeight }")
+            page.wait_for_timeout(300)
+            found = page.evaluate(cards)
+            check(not found, f"{section} cards of a long list hold every field", str(found[:5]))
+            check("300" in page.locator("tr[data-card]").last.evaluate("el => el.innerText + [...el.querySelectorAll('input')].map(i => i.value)"), f"{section} long list scrolls to the last card")
+        open_page(page, "/ru/unified")
+        page.get_by_role("button", name=re.compile("^Тревоги")).click()
+        check(not page.evaluate(cards), "alarm cards hold every field", str(page.evaluate(cards)[:5]))
+        page.locator("tr[data-card]").first.scroll_into_view_if_needed()
+        page.screenshot(path=ARTIFACT_DIR / "cards_alarms.png")
+
 
 def check_theme(browser) -> None:
     with scenario(browser, "theme") as page:
@@ -466,6 +571,8 @@ def check_layout(browser) -> None:
                     """() => {
                         const found = [];
                         if (document.documentElement.scrollWidth > innerWidth) found.push('page scrolls sideways');
+                        const brand = document.querySelector('header a[href="/ru"] span');
+                        if (innerWidth >= 1024 && brand.scrollWidth > brand.clientWidth) found.push('site name is cut');
                         const canvas = document.createElement('canvas').getContext('2d');
                         document.querySelectorAll('main input[type=text], main select').forEach(el => {
                             if (!el.offsetParent) return;
@@ -526,6 +633,8 @@ def main() -> None:
         check_tables,
         check_comfort,
         check_exchange,
+        check_share,
+        check_starter,
         check_unified,
         check_master,
         check_offline,

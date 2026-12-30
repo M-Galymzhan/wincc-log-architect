@@ -220,6 +220,68 @@ option {
   scrollbar-width: none;
 }
 
+/*
+ * Tag tables become cards on a phone, so nothing hides behind a sideways scroll.
+ * The width is repeated in useIsPhone.ts, which the long lists use for their card height.
+ */
+@media screen and (max-width: 767.98px) {
+  .card-table,
+  .card-table thead,
+  .card-table tbody,
+  .card-table tr,
+  .card-table th,
+  .card-table td {
+    display: block;
+    width: auto;
+    min-width: 0;
+  }
+  .card-table thead th:not(.card-keep) {
+    display: none;
+  }
+  .card-table tr[data-card] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-content: start;
+    gap: 8px;
+    padding: 12px;
+  }
+  .card-table tr[data-card] > td {
+    grid-column: span 2;
+    padding: 0;
+    text-align: left;
+  }
+  .card-table tr[data-card] > td > * {
+    text-align: left;
+  }
+  .card-table tr[data-card] > td[data-cell='select'] {
+    grid-column: 1;
+    order: -3;
+    align-self: center;
+  }
+  .card-table tr[data-card] > td[data-cell='title'] {
+    grid-column: 2 / 4;
+    order: -2;
+  }
+  .card-table tr[data-card] > td[data-cell='title']:first-child {
+    grid-column: 1 / 4;
+  }
+  .card-table tr[data-card] > td[data-cell='actions'] {
+    grid-column: 4;
+    order: -1;
+  }
+  .card-table td[data-label]:not([data-cell])::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 11px;
+    line-height: 16px;
+    color: #475569;
+  }
+  .dark .card-table td[data-label]:not([data-cell])::before {
+    color: #94a3b8;
+  }
+}
+
 /* Print stylesheet for A4 engineering reports */
 @media print {
   @page {

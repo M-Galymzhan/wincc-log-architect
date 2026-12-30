@@ -69,6 +69,9 @@ import { getEffectiveNandClass } from '../../lib/calculator/flashEndurance';
 import { getSqlDatabaseLimitGb } from '../../lib/calculator/siemensLimits';
 import { resolveLogId } from '../../lib/calculator/common';
 import { importToast } from '../ImportTagsModal';
+import { StarterNotice } from '../workbench/StarterNotice';
+import { createDefaultUnifiedTags, createDefaultUnifiedConfig } from '../../lib/projectDefaults';
+import { isStarterList, withoutStarterAlarms } from '../../lib/starterExample';
 import { Plus, Trash2, Layers, Bell, Cpu, Upload, Database, Wand2 } from 'lucide-react';
 
 interface UnifiedTabProps {
@@ -323,6 +326,21 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
       );
     };
 
+    const isStarter = useMemo(
+      () => isStarterList(tags, createDefaultUnifiedTags(lang)),
+      [tags, lang]
+    );
+    const handleClearStarter = () =>
+      onApply(
+        (project) => ({
+          ...project,
+          unifiedTags: [],
+          unifiedConfig: withoutStarterAlarms(project.unifiedConfig, createDefaultUnifiedConfig()),
+        }),
+        lang === 'ru' ? 'Пример убран' : 'Example removed',
+        'info'
+      );
+
     const handleImportTags = (parsed: ParsedTagItem[], mode: 'append' | 'replace') => {
       const { logs, created, logIds } = resolveImportedLogs<UnifiedDataLogConfig>(
         parsed,
@@ -338,8 +356,12 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
         (project) => ({
           ...project,
           unifiedTags: mode === 'replace' ? converted : [...project.unifiedTags, ...converted],
-          unifiedConfig:
-            created.length > 0 ? { ...project.unifiedConfig, dataLogs: logs } : project.unifiedConfig,
+          unifiedConfig: {
+            ...(isStarter && mode === 'replace'
+              ? withoutStarterAlarms(project.unifiedConfig, createDefaultUnifiedConfig())
+              : project.unifiedConfig),
+            ...(created.length > 0 ? { dataLogs: logs } : {}),
+          },
         }),
         importToast(converted.length, created, lang)
       );
@@ -876,6 +898,15 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           mobileSummarySecondaryValue={`${formatRate(result.totalEntriesPerSec)}/s`}
           warningCount={result.warnings.length}
         >
+          {isStarter && (
+            <StarterNotice
+              lang={lang}
+              tagCount={result.totalTags}
+              onImport={() => setIsImportModalOpen(true)}
+              onClear={handleClearStarter}
+            />
+          )}
+
           {/* 1. Hardware Model & Database Configuration */}
           <section className="workbench-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -1094,62 +1125,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
             </div>
           </section>
 
-          {/* 2. Per-Log TIA Portal Specification Table */}
-          <UnifiedLogSpecTable
-            lang={lang}
-            logItems={result.logItems}
-            storageBackend={currentBackend}
-            totalSegments={result.totalSegmentsAllLogs}
-            recommendedSegments={modelSpecs.recommendedSegments}
-            sqlLdfGb={result.sqlLdfGb}
-            totalStorageUsedMb={result.totalStorageUsedMb}
-            storageOccupancyPct={result.storageOccupancyPct}
-            mountPath={mountPath}
-            onCopyToast={() => onShowToast(t.toastCopied, 'success')}
-          />
-
-          {/* 3. Storage Medium */}
-          <StorageMediumSection
-            lang={lang}
-            platform="unified"
-            isPcRt={modelSpecs.isPcRt}
-            isBasicPanel={modelSpecs.isBasic}
-            isMssql={currentBackend === 'mssql'}
-            storageMedium={config.storageMedium}
-            storageSizeGb={config.storageSizeGb}
-            nandClass={getEffectiveNandClass(config.storageMedium, config.nandClass)}
-            onChangeMedium={(medium, defaultSizeGb) =>
-              setConfig((prev) => ({
-                ...prev,
-                storageMedium: medium,
-                storageSizeGb: defaultSizeGb ?? prev.storageSizeGb,
-                nandClass: undefined,
-              }))
-            }
-            onChangeSizeGb={(gb) => setConfig((prev) => ({ ...prev, storageSizeGb: gb }))}
-            onChangeNandClass={(nand) => setConfig((prev) => ({ ...prev, nandClass: nand }))}
-          />
-
-          {/* 4. Multi-Log Manager */}
-          <UnifiedLogManager
-            lang={lang}
-            dataLogs={dataLogs}
-            alarmLogs={alarmLogs}
-            calculatedLogs={result.logItems}
-            alarmTagSummaryByLog={alarmTagSummaryByLog}
-            defaultRetentionDays={config.retentionDays}
-            defaultSegmentHours={config.segmentHours}
-            includeAudit={config.includeAudit}
-            auditEntriesPerDay={config.auditEntriesPerDay}
-            onChangeDataLogs={(next) => setConfig((prev) => ({ ...prev, dataLogs: next }))}
-            onChangeAlarmLogs={(next) => setConfig((prev) => ({ ...prev, alarmLogs: next }))}
-            onChangeAudit={(include, entries) =>
-              setConfig((prev) => ({ ...prev, includeAudit: include, auditEntriesPerDay: entries }))
-            }
-            onResetAllOverrides={handleResetLogOverrides}
-          />
-
-          {/* 5. Tags & Alarms Table Workbench */}
+          {/* 2. Tags & Alarms Table Workbench */}
           <section className="workbench-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold">
@@ -1375,6 +1351,61 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
               />
             )}
           </section>
+
+          {/* 3. Per-Log TIA Portal Specification Table */}
+          <UnifiedLogSpecTable
+            lang={lang}
+            logItems={result.logItems}
+            storageBackend={currentBackend}
+            totalSegments={result.totalSegmentsAllLogs}
+            recommendedSegments={modelSpecs.recommendedSegments}
+            sqlLdfGb={result.sqlLdfGb}
+            totalStorageUsedMb={result.totalStorageUsedMb}
+            storageOccupancyPct={result.storageOccupancyPct}
+            mountPath={mountPath}
+            onCopyToast={() => onShowToast(t.toastCopied, 'success')}
+          />
+
+          {/* 4. Storage Medium */}
+          <StorageMediumSection
+            lang={lang}
+            platform="unified"
+            isPcRt={modelSpecs.isPcRt}
+            isBasicPanel={modelSpecs.isBasic}
+            isMssql={currentBackend === 'mssql'}
+            storageMedium={config.storageMedium}
+            storageSizeGb={config.storageSizeGb}
+            nandClass={getEffectiveNandClass(config.storageMedium, config.nandClass)}
+            onChangeMedium={(medium, defaultSizeGb) =>
+              setConfig((prev) => ({
+                ...prev,
+                storageMedium: medium,
+                storageSizeGb: defaultSizeGb ?? prev.storageSizeGb,
+                nandClass: undefined,
+              }))
+            }
+            onChangeSizeGb={(gb) => setConfig((prev) => ({ ...prev, storageSizeGb: gb }))}
+            onChangeNandClass={(nand) => setConfig((prev) => ({ ...prev, nandClass: nand }))}
+          />
+
+          {/* 5. Multi-Log Manager */}
+          <UnifiedLogManager
+            lang={lang}
+            dataLogs={dataLogs}
+            alarmLogs={alarmLogs}
+            calculatedLogs={result.logItems}
+            alarmTagSummaryByLog={alarmTagSummaryByLog}
+            defaultRetentionDays={config.retentionDays}
+            defaultSegmentHours={config.segmentHours}
+            includeAudit={config.includeAudit}
+            auditEntriesPerDay={config.auditEntriesPerDay}
+            onChangeDataLogs={(next) => setConfig((prev) => ({ ...prev, dataLogs: next }))}
+            onChangeAlarmLogs={(next) => setConfig((prev) => ({ ...prev, alarmLogs: next }))}
+            onChangeAudit={(include, entries) =>
+              setConfig((prev) => ({ ...prev, includeAudit: include, auditEntriesPerDay: entries }))
+            }
+            onResetAllOverrides={handleResetLogOverrides}
+          />
         </WorkbenchLayout>
 
         <BulkAddModal
@@ -1410,6 +1441,7 @@ export const UnifiedTab: React.FC<UnifiedTabProps> = React.memo(
           isOpen={isImportModalOpen}
           onClose={() => setIsImportModalOpen(false)}
           onImport={handleImportTags}
+          replaceByDefault={isStarter}
           tab="unified"
           lang={lang}
         />

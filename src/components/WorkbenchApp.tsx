@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { ActiveTab, Language, MasterLoggingTag, ProjectState } from '../lib/types';
 import { useProjectStore } from '../hooks/useProjectStore';
+import { useSharedCalculation } from '../hooks/useSharedCalculation';
 import { chooseTheme, getServerThemeSnapshot, getThemeSnapshot, subscribeTheme } from '../lib/theme';
 import { APP_VERSION } from '../lib/version';
 import { LimitSourcesPanel } from './workbench/LimitSourcesPanel';
@@ -26,7 +27,7 @@ import {
   getPresetProTags,
   getPresetMasterTags,
 } from '../lib/presets';
-import { Header } from './Header';
+import { Header, TAB_TO_SEGMENT } from './Header';
 import { NavigationTabs } from './NavigationTabs';
 import { SeoFaqSection, RouteFaqItem } from './SeoFaqSection';
 import { Toast } from './Toast';
@@ -63,6 +64,7 @@ const ReportModal = dynamic(() => import('./ReportModal').then((m) => m.ReportMo
 const TiaCheatSheetModal = dynamic(() =>
   import('./TiaCheatSheetModal').then((m) => m.TiaCheatSheetModal)
 );
+const ShareModal = dynamic(() => import('./ShareModal').then((m) => m.ShareModal));
 const IndustryPresetsModal = dynamic(() =>
   import('./IndustryPresetsModal').then((m) => m.IndustryPresetsModal)
 );
@@ -115,6 +117,8 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isCheatSheetOpen, setIsCheatSheetOpen] = useState(false);
   const [isPresetsOpen, setIsPresetsOpen] = useState(false);
+  const [isShareOpen, setIsShareOpen] = useState(false);
+  const shared = useSharedCalculation(lang, updateProject, addToast);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
   const handleToggleTheme = useCallback(() => {
@@ -279,6 +283,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
         onOpenReport={() => setIsReportOpen(true)}
         onOpenCheatSheet={() => setIsCheatSheetOpen(true)}
         onOpenPresets={() => setIsPresetsOpen(true)}
+        onOpenShare={() => setIsShareOpen(true)}
         onExportJson={() => exportProjectJson(lang)}
         onImportJson={() => importProjectJson(lang)}
         onResetProject={() => setIsResetConfirmOpen(true)}
@@ -358,7 +363,7 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
           />
         )}
 
-        <LimitSourcesPanel lang={lang} activeTab={activeTab} />
+        <LimitSourcesPanel lang={lang} activeTab={activeTab} page={TAB_TO_SEGMENT[activeTab]} />
 
         <SeoFaqSection
           lang={lang}
@@ -429,6 +434,33 @@ export const WorkbenchApp: React.FC<WorkbenchAppProps> = ({
           lang={lang}
         />
       )}
+
+      {isShareOpen && (
+        <ShareModal
+          onClose={() => setIsShareOpen(false)}
+          state={state}
+          activeTab={activeTab}
+          path={`/${lang}/${TAB_TO_SEGMENT[activeTab]}`}
+          lang={lang}
+          onExportJson={() => exportProjectJson(lang)}
+        />
+      )}
+
+      <ConfirmModal
+        isOpen={shared.pending !== null}
+        onClose={shared.clearPending}
+        title={lang === 'ru' ? 'Открыть расчёт из ссылки?' : 'Open the calculation from the link?'}
+        message={
+          lang === 'ru'
+            ? 'Он заменит ваш текущий расчёт на этой вкладке. Остальные вкладки не изменятся. Замену можно отменить через Ctrl+Z, пока страница открыта.'
+            : 'It replaces your current calculation on this tab. The other tabs do not change. You can undo this with Ctrl+Z while the page is open.'
+        }
+        confirmLabel={lang === 'ru' ? 'Открыть' : 'Open'}
+        cancelLabel={lang === 'ru' ? 'Оставить мой' : 'Keep mine'}
+        onConfirm={() => {
+          if (shared.pending) shared.apply(shared.pending);
+        }}
+      />
 
       <ConfirmModal
         isOpen={isResetConfirmOpen}

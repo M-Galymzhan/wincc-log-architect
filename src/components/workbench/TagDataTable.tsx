@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useDeferredValue, useCallback, useEffect, useRef } from 'react';
 import { Search, X, Trash2, CheckSquare, Filter } from 'lucide-react';
 import { Language, TagDataType } from '../../lib/types';
+import { useIsPhone } from '../../hooks/useIsPhone';
 
 export interface TableFilterOption {
   value: string;
@@ -46,6 +47,9 @@ interface TagDataTableProps<T extends { id: string }> {
   toolbarExtra?: React.ReactNode;
 }
 
+/** Longer lists scroll inside the table, so the sections below it stay within reach. */
+export const MAX_OPEN_ROWS = 8;
+
 const DATA_TYPES: TagDataType[] = ['Real', 'LReal', 'DInt', 'Int', 'Bool', 'String'];
 
 export function TagDataTable<T extends { id: string }>({
@@ -57,7 +61,7 @@ export function TagDataTable<T extends { id: string }>({
   filters = [],
   emptyMessage,
   noMatchMessage,
-  rowHeight = 56,
+  rowHeight: tableRowHeight = 56,
   virtualizeThreshold = 80,
   modeOptions,
   logOptions,
@@ -68,6 +72,9 @@ export function TagDataTable<T extends { id: string }>({
   onBulkDelete,
   toolbarExtra,
 }: TagDataTableProps<T>) {
+  const isPhone = useIsPhone();
+  // On a phone a row is a card: name line, then the other columns in pairs
+  const rowHeight = isPhone ? 90 + Math.ceil((columns.length - 2) / 2) * 72 : tableRowHeight;
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search.trim().toLowerCase());
   const [selectedSet, setSelectedSet] = useState<Set<string>>(() => new Set());
@@ -377,7 +384,7 @@ export function TagDataTable<T extends { id: string }>({
       {/* Table Surface */}
       <div
         className={`rounded-lg border border-slate-200 dark:border-slate-800 relative overflow-x-auto bg-white dark:bg-[#111827] ${
-          isVirtualized ? 'max-h-[520px] overflow-y-auto' : ''
+          filteredItems.length > MAX_OPEN_ROWS ? 'max-h-[70svh] md:max-h-[520px] overflow-y-auto' : ''
         }`}
         ref={containerRef}
         onScroll={(e) => {
@@ -385,18 +392,21 @@ export function TagDataTable<T extends { id: string }>({
           setScroll((prev) => (prev.key === filterKey && prev.top === top ? prev : { key: filterKey, top }));
         }}
       >
-        <table className="w-full text-left border-collapse text-xs">
+        <table className="card-table w-full text-left border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
             <tr>
               {hasSelectionSupport && (
-                <th scope="col" className="w-10 px-3 py-2.5">
-                  <input
-                    type="checkbox"
-                    checked={allFilteredSelected}
-                    onChange={toggleAllFiltered}
-                    aria-label={lang === 'ru' ? 'Выбрать все строки' : 'Select all filtered rows'}
-                    className="w-4 h-4 accent-[#00646E] cursor-pointer"
-                  />
+                <th scope="col" className="card-keep w-10 px-3 py-2.5">
+                  <label className="flex items-center gap-2 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleAllFiltered}
+                      aria-label={lang === 'ru' ? 'Выбрать все строки' : 'Select all filtered rows'}
+                      className="w-4 h-4 accent-[#00646E] cursor-pointer"
+                    />
+                    <span className="md:hidden">{lang === 'ru' ? 'Выбрать все' : 'Select all'}</span>
+                  </label>
                 </th>
               )}
               {columns.map((col) => (
@@ -441,6 +451,7 @@ export function TagDataTable<T extends { id: string }>({
                   return (
                     <tr
                       key={item.id}
+                      data-card
                       style={isVirtualized ? { height: `${rowHeight}px` } : undefined}
                       className={`transition-colors ${
                         checked
@@ -449,7 +460,7 @@ export function TagDataTable<T extends { id: string }>({
                       }`}
                     >
                       {hasSelectionSupport && (
-                        <td className="px-3 py-2 align-middle">
+                        <td data-cell="select" className="px-3 py-2 align-middle">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -459,9 +470,11 @@ export function TagDataTable<T extends { id: string }>({
                           />
                         </td>
                       )}
-                      {columns.map((col) => (
+                      {columns.map((col, index) => (
                         <td
                           key={col.key}
+                          data-cell={index === 0 ? 'title' : col.key === 'actions' ? 'actions' : undefined}
+                          data-label={col.header}
                           className={`px-2 py-2 align-middle ${col.widthClass || ''} ${
                             col.align === 'right'
                               ? 'text-right'

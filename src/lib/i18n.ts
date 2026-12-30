@@ -173,6 +173,9 @@ export interface TranslationDictionary {
   supportDesc: string;
   supportBtn: string;
   supportHint: string;
+  shareBtn: string;
+  feedbackBtn: string;
+  feedbackHint: string;
 
   formulaSqliteTitle: string;
   formulaSqliteMath: string;
@@ -365,6 +368,9 @@ export const translations: Record<Language, TranslationDictionary> = {
     supportDesc: 'Если калькулятор сэкономил вам время при проектировании или пусконаладке, угостите автора кофе. Это помогает развивать инструмент.',
     supportBtn: 'Угостить меня кофе',
     supportHint: 'Угостить автора кофе (Ko-fi)',
+    shareBtn: 'Поделиться',
+    feedbackBtn: 'Сообщить об ошибке',
+    feedbackHint: 'Нашли неверное число или не хватает функции? Напишите автору. Откроется GitHub, нужна учётная запись.',
 
     formulaSqliteTitle: 'Сегмент SQLite WAL (шаг 4 МБ)',
     formulaSqliteMath: 'Segment = CEIL((Daily_MB * Hours / 24 * Headroom + 0.5 MB) / 4 MB) * 4 MB',
@@ -555,6 +561,9 @@ export const translations: Record<Language, TranslationDictionary> = {
     supportDesc: 'If this calculator saved you time on a design or commissioning job, buy the author a coffee. It helps to keep the tool growing.',
     supportBtn: 'Buy me a coffee',
     supportHint: 'Buy the author a coffee (Ko-fi)',
+    shareBtn: 'Share',
+    feedbackBtn: 'Report a problem',
+    feedbackHint: 'Found a wrong number or a missing feature? Tell the author. GitHub opens, an account is needed.',
 
     formulaSqliteTitle: 'SQLite WAL Segment (4 MB Step)',
     formulaSqliteMath: 'Segment = CEIL((Daily_MB * Hours / 24 * Headroom + 0.5 MB) / 4 MB) * 4 MB',

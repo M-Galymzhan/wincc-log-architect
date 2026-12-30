@@ -4,6 +4,7 @@ import React from 'react';
 import { Trash2 } from 'lucide-react';
 import { Language } from '../../lib/types';
 import { NumericInput } from '../ui/NumericInput';
+import { MAX_OPEN_ROWS } from './TagDataTable';
 
 export interface AlarmSignal {
   id: string;
@@ -48,9 +49,13 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
   ];
 
   return (
-    <div className="relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-      <table className="w-full text-left text-xs min-w-[680px]">
-        <thead className="bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+    <div
+      className={`relative overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 ${
+        alarms.length > MAX_OPEN_ROWS ? 'max-h-[70svh] md:max-h-[520px] overflow-y-auto' : ''
+      }`}
+    >
+      <table className="card-table w-full text-left text-xs min-w-[680px]">
+        <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-[#0D1524] border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
           <tr>
             {headers.map((header) => (
               <th key={header} scope="col" className="px-2 py-2.5 font-semibold">
@@ -78,8 +83,8 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
               ? alarm.alarmLogId
               : alarmLogs?.[0]?.id;
             return (
-              <tr key={alarm.id}>
-                <td className="px-2 py-2 min-w-[210px]">
+              <tr key={alarm.id} data-card>
+                <td data-cell="title" className="px-2 py-2 min-w-[210px]">
                   <input
                     type="text"
                     value={alarm.name}
@@ -88,7 +93,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                     className="w-full min-h-[34px] px-2 py-1 font-mono text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
                   />
                 </td>
-                <td className="px-2 py-2 w-28 min-w-[104px]">
+                <td data-label={headers[1]} className="px-2 py-2 w-28 min-w-[104px]">
                   <select
                     value={alarm.alarmClass || 'Alarm'}
                     aria-label={isRu ? 'Класс тревоги' : 'Alarm class'}
@@ -102,7 +107,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                     <option value="Event">Event</option>
                   </select>
                 </td>
-                <td className="px-2 py-2 w-28 min-w-[92px]">
+                <td data-label={headers[2]} className="px-2 py-2 w-28 min-w-[92px]">
                   <NumericInput
                     compact
                     ariaLabel={isRu ? 'Событий в сутки' : 'Events per day'}
@@ -111,7 +116,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                     onChange={(val) => patch(alarm.id, { eventsPerDay: val })}
                   />
                 </td>
-                <td className="px-2 py-2 w-24 min-w-[76px]">
+                <td data-label={headers[3]} className="px-2 py-2 w-24 min-w-[76px]">
                   <NumericInput
                     compact
                     ariaLabel={isRu ? 'Количество' : 'Quantity'}
@@ -122,7 +127,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                   />
                 </td>
                 {alarmLogs && (
-                  <td className="px-2 py-2 w-40 min-w-[124px]">
+                  <td data-label={headers[4]} className="px-2 py-2 w-40 min-w-[124px]">
                     <select
                       value={logId ?? ''}
                       aria-label={isRu ? 'Журнал тревог' : 'Alarm log'}
@@ -140,7 +145,7 @@ export function AlarmSignalsTable<T extends AlarmSignal>({
                     </select>
                   </td>
                 )}
-                <td className="px-2 py-2 text-right">
+                <td data-cell="actions" className="px-2 py-2 text-right">
                   <button
                     type="button"
                     onClick={() => onDelete(alarm.id)}

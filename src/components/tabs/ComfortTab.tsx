@@ -58,6 +58,9 @@ import { splitOverflowingLogs } from '../../lib/calculator/logSplitter';
 import { getEffectiveNandClass } from '../../lib/calculator/flashEndurance';
 import { formatRetention, resolveLogId } from '../../lib/calculator/common';
 import { importToast } from '../ImportTagsModal';
+import { StarterNotice } from '../workbench/StarterNotice';
+import { createDefaultComfortTags, createDefaultComfortConfig } from '../../lib/projectDefaults';
+import { isStarterList, withoutStarterAlarms } from '../../lib/starterExample';
 import { Plus, Trash2, Layers, Bell, HardDrive, Split, Upload } from 'lucide-react';
 
 interface ComfortTabProps {
@@ -344,6 +347,21 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
       );
     };
 
+    const isStarter = useMemo(
+      () => isStarterList(tags, createDefaultComfortTags(lang)),
+      [tags, lang]
+    );
+    const handleClearStarter = () =>
+      onApply(
+        (project) => ({
+          ...project,
+          comfortTags: [],
+          comfortConfig: withoutStarterAlarms(project.comfortConfig, createDefaultComfortConfig()),
+        }),
+        lang === 'ru' ? 'Пример убран' : 'Example removed',
+        'info'
+      );
+
     const handleImportTags = (parsed: ParsedTagItem[], mode: 'append' | 'replace') => {
       const { logs, created, logIds } = resolveImportedLogs<ComfortDataLogConfig>(
         parsed,
@@ -364,8 +382,12 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
         (project) => ({
           ...project,
           comfortTags: mode === 'replace' ? converted : [...project.comfortTags, ...converted],
-          comfortConfig:
-            created.length > 0 ? { ...project.comfortConfig, dataLogs: logs } : project.comfortConfig,
+          comfortConfig: {
+            ...(isStarter && mode === 'replace'
+              ? withoutStarterAlarms(project.comfortConfig, createDefaultComfortConfig())
+              : project.comfortConfig),
+            ...(created.length > 0 ? { dataLogs: logs } : {}),
+          },
         }),
         importToast(converted.length, created, lang)
       );
@@ -759,6 +781,15 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           mobileSummarySecondaryValue={actualRetention}
           warningCount={result.warnings.length}
         >
+          {isStarter && (
+            <StarterNotice
+              lang={lang}
+              tagCount={result.totalTags}
+              onImport={() => setIsImportModalOpen(true)}
+              onClear={handleClearStarter}
+            />
+          )}
+
           {/* 1. Hardware Model & Format Config */}
           <section className="workbench-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -914,70 +945,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
             )}
           </section>
 
-          {/* 2. Per-Log TIA Specification Table */}
-          <ComfortLogSpecTable
-            lang={lang}
-            logItems={result.logItems}
-            totalStorageUsedMb={result.totalStorageUsedMb}
-            storageOccupancyPct={result.storageOccupancyPct}
-            totalSegmentsAcrossAllLogs={result.totalSegmentsAcrossAllLogs}
-            maxAllowedTotalSegments={result.maxAllowedTotalSegments}
-            onCopyToast={() => onShowToast(t.toastCopied, 'success')}
-          />
-
-          {/* 3. Storage Medium */}
-          <StorageMediumSection
-            lang={lang}
-            platform="comfort"
-            isPcRt={isPcRt}
-            storageMedium={config.storageMedium || (isPcRt ? 'ssd_custom' : 'sd_2g')}
-            storageSizeGb={storageGb}
-            nandClass={getEffectiveNandClass(config.storageMedium, config.nandClass)}
-            onChangeMedium={(medium, defaultSizeGb) =>
-              setConfig((prev) => {
-                const nextGb = defaultSizeGb ?? storageGb;
-                return {
-                  ...prev,
-                  storageMedium: medium,
-                  storageSizeGb: nextGb,
-                  storageMediumMb: Math.round(nextGb * 1024),
-                  nandClass: undefined,
-                };
-              })
-            }
-            onChangeSizeGb={(gb) =>
-              setConfig((prev) => ({
-                ...prev,
-                storageSizeGb: gb,
-                storageMediumMb: Math.round(gb * 1024),
-              }))
-            }
-            onChangeNandClass={(nand) => setConfig((prev) => ({ ...prev, nandClass: nand }))}
-          />
-
-          {/* 4. Multi-Log Manager */}
-          <ComfortLogManager
-            lang={lang}
-            dataLogs={dataLogs}
-            alarmLogs={alarmLogs}
-            calculatedLogs={result.logItems}
-            alarmTagSummaryByLog={alarmTagSummaryByLog}
-            defaultRetentionDays={config.retentionDays}
-            defaultRecordsPerLog={config.recordsPerLog}
-            defaultAlarmRecords={Math.floor(specs.defaultRecordsPerSegment / 2)}
-            defaultMethod={config.logMethod}
-            maxModelRecords={maxRecords}
-            includeAudit={Boolean(config.includeAudit)}
-            auditEntriesPerDay={config.auditEntriesPerDay ?? 50}
-            onChangeDataLogs={(next) => setConfig((prev) => ({ ...prev, dataLogs: next }))}
-            onChangeAlarmLogs={(next) => setConfig((prev) => ({ ...prev, alarmLogs: next }))}
-            onChangeAudit={(include, entries) =>
-              setConfig((prev) => ({ ...prev, includeAudit: include, auditEntriesPerDay: entries }))
-            }
-            onResetAllOverrides={handleResetOverrides}
-          />
-
-          {/* 5. Tags & Alarms Table */}
+          {/* 2. Tags & Alarms Table */}
           <section className="workbench-panel p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold">
@@ -1200,6 +1168,69 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
               />
             )}
           </section>
+
+          {/* 3. Per-Log TIA Specification Table */}
+          <ComfortLogSpecTable
+            lang={lang}
+            logItems={result.logItems}
+            totalStorageUsedMb={result.totalStorageUsedMb}
+            storageOccupancyPct={result.storageOccupancyPct}
+            totalSegmentsAcrossAllLogs={result.totalSegmentsAcrossAllLogs}
+            maxAllowedTotalSegments={result.maxAllowedTotalSegments}
+            onCopyToast={() => onShowToast(t.toastCopied, 'success')}
+          />
+
+          {/* 4. Storage Medium */}
+          <StorageMediumSection
+            lang={lang}
+            platform="comfort"
+            isPcRt={isPcRt}
+            storageMedium={config.storageMedium || (isPcRt ? 'ssd_custom' : 'sd_2g')}
+            storageSizeGb={storageGb}
+            nandClass={getEffectiveNandClass(config.storageMedium, config.nandClass)}
+            onChangeMedium={(medium, defaultSizeGb) =>
+              setConfig((prev) => {
+                const nextGb = defaultSizeGb ?? storageGb;
+                return {
+                  ...prev,
+                  storageMedium: medium,
+                  storageSizeGb: nextGb,
+                  storageMediumMb: Math.round(nextGb * 1024),
+                  nandClass: undefined,
+                };
+              })
+            }
+            onChangeSizeGb={(gb) =>
+              setConfig((prev) => ({
+                ...prev,
+                storageSizeGb: gb,
+                storageMediumMb: Math.round(gb * 1024),
+              }))
+            }
+            onChangeNandClass={(nand) => setConfig((prev) => ({ ...prev, nandClass: nand }))}
+          />
+
+          {/* 5. Multi-Log Manager */}
+          <ComfortLogManager
+            lang={lang}
+            dataLogs={dataLogs}
+            alarmLogs={alarmLogs}
+            calculatedLogs={result.logItems}
+            alarmTagSummaryByLog={alarmTagSummaryByLog}
+            defaultRetentionDays={config.retentionDays}
+            defaultRecordsPerLog={config.recordsPerLog}
+            defaultAlarmRecords={Math.floor(specs.defaultRecordsPerSegment / 2)}
+            defaultMethod={config.logMethod}
+            maxModelRecords={maxRecords}
+            includeAudit={Boolean(config.includeAudit)}
+            auditEntriesPerDay={config.auditEntriesPerDay ?? 50}
+            onChangeDataLogs={(next) => setConfig((prev) => ({ ...prev, dataLogs: next }))}
+            onChangeAlarmLogs={(next) => setConfig((prev) => ({ ...prev, alarmLogs: next }))}
+            onChangeAudit={(include, entries) =>
+              setConfig((prev) => ({ ...prev, includeAudit: include, auditEntriesPerDay: entries }))
+            }
+            onResetAllOverrides={handleResetOverrides}
+          />
         </WorkbenchLayout>
 
         <BulkAddModal
@@ -1238,6 +1269,7 @@ export const ComfortTab: React.FC<ComfortTabProps> = React.memo(
           isOpen={isImportModalOpen}
           onClose={() => setIsImportModalOpen(false)}
           onImport={handleImportTags}
+          replaceByDefault={isStarter}
           tab="comfort"
           lang={lang}
         />

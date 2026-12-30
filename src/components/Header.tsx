@@ -3,7 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { ActiveTab, Language, Theme } from '../lib/types';
-import { APP_VERSION, SUPPORT_URL } from '../lib/version';
+import { APP_VERSION, SUPPORT_URL, feedbackUrl } from '../lib/version';
 import { translations } from '../lib/i18n';
 import {
   Sun,
@@ -19,6 +19,8 @@ import {
   Redo2,
   MoreHorizontal,
   RotateCcw,
+  MessageSquareWarning,
+  Share2,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -29,6 +31,7 @@ interface HeaderProps {
   onOpenReport: () => void;
   onOpenCheatSheet: () => void;
   onOpenPresets: () => void;
+  onOpenShare: () => void;
   onExportJson: () => void;
   onImportJson: () => void;
   onResetProject: () => void;
@@ -38,7 +41,7 @@ interface HeaderProps {
   onRedo: () => void;
 }
 
-const TAB_TO_SEGMENT: Record<ActiveTab, string> = {
+export const TAB_TO_SEGMENT: Record<ActiveTab, string> = {
   unified: 'unified',
   comfort: 'comfort',
   professional: 'professional',
@@ -54,6 +57,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
     onOpenReport,
     onOpenCheatSheet,
     onOpenPresets,
+    onOpenShare,
     onExportJson,
     onImportJson,
     onResetProject,
@@ -112,7 +116,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
                   WinCC Log Architect
                 </span>
               </Link>
-              <span className="hidden xl:inline-block text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shrink-0">
+              <span className="hidden min-[1440px]:inline-block text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shrink-0">
                 TIA V14-V21+ / WinCC V7-V8
               </span>
               <a
@@ -169,7 +173,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
               <button
                 type="button"
                 onClick={onOpenPresets}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 cursor-pointer"
+                className="min-h-[36px] px-2 xl:px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 cursor-pointer"
               >
                 <Layers className="w-3.5 h-3.5 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
                 <span>{lang === 'ru' ? 'Шаблоны' : 'Presets'}</span>
@@ -178,7 +182,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
               <button
                 type="button"
                 onClick={onOpenCheatSheet}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 cursor-pointer"
+                className="min-h-[36px] px-2 xl:px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 cursor-pointer"
               >
                 <ClipboardList className="w-3.5 h-3.5 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
                 <span>{lang === 'ru' ? 'Шпаргалка' : 'Cheat Sheet'}</span>
@@ -186,8 +190,19 @@ export const Header: React.FC<HeaderProps> = React.memo(
 
               <button
                 type="button"
+                onClick={onOpenShare}
+                title={t.shareBtn}
+                aria-label={t.shareBtn}
+                className="min-h-[36px] min-w-[36px] justify-center min-[1440px]:px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
+                <span className="hidden min-[1440px]:inline">{t.shareBtn}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={onOpenReport}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 bg-[#00646E] hover:bg-[#004F57] text-white cursor-pointer"
+                className="min-h-[36px] px-2 xl:px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 bg-[#00646E] hover:bg-[#004F57] text-white cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{lang === 'ru' ? 'Отчет' : 'Report'}</span>
@@ -351,6 +366,18 @@ export const Header: React.FC<HeaderProps> = React.memo(
                       role="menuitem"
                       onClick={() => {
                         setMobileMenuOpen(false);
+                        onOpenShare();
+                      }}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-md text-left font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <Share2 className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
+                      <span>{t.shareBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
                         onOpenPresets();
                       }}
                       className="w-full min-h-[42px] px-3 py-2 rounded-md text-left font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2 cursor-pointer"
@@ -436,6 +463,17 @@ export const Header: React.FC<HeaderProps> = React.memo(
                     >
                       <Coffee className="w-4 h-4 text-[#B4302A] dark:text-[#FF8A87]" aria-hidden="true" />
                       <span>{t.supportBtn}</span>
+                    </a>
+                    <a
+                      href={feedbackUrl(lang, segment)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      role="menuitem"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="w-full min-h-[40px] px-2.5 py-1.5 rounded-md font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2"
+                    >
+                      <MessageSquareWarning className="w-4 h-4 text-[#00646E] dark:text-[#22C4D6]" aria-hidden="true" />
+                      <span>{t.feedbackBtn}</span>
                     </a>
                     <button
                       type="button"
